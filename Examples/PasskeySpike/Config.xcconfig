@@ -1,0 +1,5 @@
+// Edit these two for a device run (see README.md).
+DEVELOPMENT_TEAM = 4CR4WMSYBP
+SPIKE_BUNDLE_ID = app.fullplate.passkeyspike
+// The passkey relying party (server PASSKEY_RP_ID). Goes into the webcredentials entitlement.
+SPIKE_RP_ID = fullplate.app

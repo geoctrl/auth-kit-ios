@@ -167,3 +167,14 @@ import os
         #expect(v.displayString == #"{"a":[1,true,null,"x",1.5]}"#)
     }
 }
+
+@Suite struct VersionTests {
+    @Test func supportedServerRange() {
+        #expect(AuthKitVersion.current == "0.1.0")
+        #expect(AuthKitVersion.supports(serverVersion: "0.1.0"))
+        #expect(AuthKitVersion.supports(serverVersion: "0.1.12"))
+        #expect(!AuthKitVersion.supports(serverVersion: "0.2.0"))
+        #expect(!AuthKitVersion.supports(serverVersion: "1.1.0"))
+        #expect(!AuthKitVersion.supports(serverVersion: "garbage"))
+    }
+}

@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["*"]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 40
+    env:
+      SIMULATOR: "platform=iOS Simulator,name=iPhone 17 Pro,OS=latest"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Lint
+        run: swift format lint --recursive --strict Sources Tests Package.swift
+
+      - name: Build (macOS, warnings as errors)
+        run: swift build --build-tests -Xswiftc -warnings-as-errors
+
+      - name: Unit tests (macOS)
+        run: swift test
+
+      - name: Unit tests (iOS simulator)
+        run: |
+          set -o pipefail
+          xcodebuild test -scheme AuthKit-Package -destination "$SIMULATOR" \
+            -skip-testing:AuthKitIntegrationTests | tail -n 50
+
+      - name: Build passkey spike (simulator)
+        run: |
+          set -o pipefail
+          xcodebuild build -project Examples/PasskeySpike/PasskeySpike.xcodeproj -scheme PasskeySpike \
+            -destination "$SIMULATOR" CODE_SIGNING_ALLOWED=NO | tail -n 20
+
+  # Integration tests need the auth-kit-server image and Docker. GitHub's macOS runners have no Docker, and
+  # the image isn't published yet, so this job only runs where a runner provides both (self-hosted, label
+  # `docker`). Locally: scripts/integration.sh
+  integration:
+    if: ${{ vars.AUTHKIT_INTEGRATION == 'true' }}
+    runs-on: [self-hosted, macOS, docker]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.AUTHKIT_SERVER_REPO }}
+          path: server
+      - name: Integration tests against auth-kit-server 0.1.1
+        env:
+          SERVER_DIR: ${{ github.workspace }}/server
+          AUTH_KIT_IMAGE: ${{ vars.AUTH_KIT_IMAGE || 'auth-kit-server:0.1.1' }}
+        run: scripts/integration.sh

@@ -58,6 +58,17 @@ enum DevStack {
 @MainActor
 @Suite(.serialized, .enabled(if: DevStack.enabled, "Set AUTHKIT_INTEGRATION_URL and AUTHKIT_FAKE_BACKEND_URL"))
 struct DevStackTests {
+    @Test func serverVersionIsSupported() async throws {
+        struct Health: Decodable {
+            var ok: Bool
+            var version: String
+        }
+        let (data, _) = try await URLSession.shared.data(from: DevStack.authURL!.appendingPathComponent("health"))
+        let health = try JSONDecoder().decode(Health.self, from: data)
+        #expect(health.ok)
+        #expect(AuthKitVersion.supports(serverVersion: health.version), "server \(health.version)")
+    }
+
     @Test func emailCodeSignInGetsJWTAndSurvivesRestore() async throws {
         let store = InMemoryCredentialStore()
         let client = DevStack.client(store: store)

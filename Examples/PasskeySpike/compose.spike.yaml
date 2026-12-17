@@ -1,0 +1,12 @@
+# Overrides for the server's compose.yaml so a real iPhone can do passkeys with rpID fullplate.app.
+# Run from this folder, with MAC_IP set to the Mac's LAN address (ipconfig getifaddr en0):
+#   MAC_IP=$(ipconfig getifaddr en0) AUTH_PORT=3130 BACKEND_PORT=3230 PG_PORT=5437 \
+#     docker compose -f ../../../server/compose.yaml -f compose.spike.yaml -p authkit-spike up -d --wait --no-build
+services:
+  auth:
+    environment:
+      BETTER_AUTH_URL: http://${MAC_IP:?set MAC_IP}:${AUTH_PORT:-3130}
+      PASSKEY_RP_ID: fullplate.app
+      PASSKEY_RP_NAME: Full Plate (spike)
+      PASSKEY_ORIGINS: https://fullplate.app
+      TRUSTED_ORIGINS: http://${MAC_IP}:${AUTH_PORT:-3130}
