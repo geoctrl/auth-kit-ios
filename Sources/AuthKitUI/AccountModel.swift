@@ -57,6 +57,13 @@ public final class AccountModel {
         }
     }
 
+    /// Links a redirect-only provider in the browser, then shows the server's list.
+    public func link(redirectProvider: String, redirect: URL) async {
+        await run {
+            self.accounts = try await self.client.linkWithRedirect(provider: redirectProvider, redirect: redirect)
+        }
+    }
+
     public func addPasskey(name: String? = nil) async {
         await run {
             let passkey = try await self.client.registerPasskey(name: name)

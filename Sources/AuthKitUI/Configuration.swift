@@ -24,6 +24,7 @@ public struct AuthUIStrings: Sendable {
     public var connectHeader = "Connect another sign-in method"
     public var connectApple = "Connect Apple"
     public var connectGoogle = "Connect Google"
+    public var connectProvider: @Sendable (String) -> String = { "Connect \($0)" }
     public var addPasskey = "Add a passkey"
     public var passkeyFallbackName = "Passkey"
     public var remove = "Remove"
@@ -44,6 +45,9 @@ public struct AuthUIStrings: Sendable {
     public var signUpNotAllowed = "Sign-up isn't open for this email."
     public var sessionExpired = "Your session ended. Please sign in again."
     public var reauthenticationRequired = "For your security, sign out and sign in again, then try once more."
+    public var linkEmailUnverified = "That account's email isn't verified, so it can't be connected."
+    public var linkTakenByAnotherUser = "That account is already connected to a different user."
+    public var linkExpired = "That took too long. Try connecting again."
     /// Display names for provider ids from `/list-accounts`.
     public var providerNames: [String: String] = [
         "apple": "Apple", "google": "Google", "credential": "Email and password",
@@ -70,6 +74,10 @@ public struct AuthUIStrings: Sendable {
             case "OTP_EXPIRED": return codeExpired
             case "TOO_MANY_ATTEMPTS", "TOO_MANY_REQUESTS": return tooManyAttempts
             case "INVALID_EMAIL": return invalidEmail
+            case "unable_to_link_account": return linkEmailUnverified
+            case "account_already_linked_to_different_user": return linkTakenByAnotherUser
+            case "invalid_link_code": return linkExpired
+            case "session_expired": return reauthenticationRequired
             default: return genericError
             }
         default: return genericError
@@ -91,16 +99,37 @@ public struct AuthUITheme: Sendable {
     public init() {}
 }
 
-/// What the sign-in screen offers.
+/// A provider with no native SDK, linked through the browser (server 0.1.2+).
+public struct AuthUIRedirectProvider: Sendable, Hashable, Identifiable {
+    /// Better Auth provider id, e.g. `microsoft`.
+    public var id: String
+    public var name: String
+
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
+/// What the screens offer.
 public struct AuthUIMethods: Sendable {
     public var apple = true
     public var emailCode = true
     public var passkey = true
+    /// Shown under "connect another sign-in method" when ``redirectURL`` is set.
+    public var redirectProviders: [AuthUIRedirectProvider] = []
+    /// The app link the browser returns to; must be in the server's `NATIVE_REDIRECT_URLS`.
+    public var redirectURL: URL?
 
-    public init(apple: Bool = true, emailCode: Bool = true, passkey: Bool = true) {
+    public init(
+        apple: Bool = true, emailCode: Bool = true, passkey: Bool = true,
+        redirectProviders: [AuthUIRedirectProvider] = [], redirectURL: URL? = nil
+    ) {
         self.apple = apple
         self.emailCode = emailCode
         self.passkey = passkey
+        self.redirectProviders = redirectProviders
+        self.redirectURL = redirectURL
     }
 }
 

@@ -205,6 +205,37 @@ import Testing
         #expect(model.isLinked("apple"))
     }
 
+    @Test func linkRedirectProviderShowsServerList() async throws {
+        let h = Harness(signedIn: true)
+        let model = await loaded(h)
+        h.web.result = .success(URL(string: "myapp://auth/link?result=linked")!)
+        h.server.on(
+            "POST", "/api/auth-kit/native/link-intent",
+            .json(200, ["url": "https://auth.example.com/api/auth-kit/native/link?code=x", "expiresIn": 180]))
+        h.server.on(
+            "GET", "/api/auth/list-accounts",
+            .json(
+                200,
+                [
+                    ["id": "acc-1", "providerId": "google", "accountId": "g1"],
+                    ["id": "acc-3", "providerId": "microsoft", "accountId": "m1"],
+                ]))
+        await model.link(redirectProvider: "microsoft", redirect: URL(string: "myapp://auth/link")!)
+        #expect(model.isLinked("microsoft"))
+        #expect(model.errorMessage == nil)
+    }
+
+    @Test func linkRedirectProviderErrorUsesAppStrings() async {
+        let h = Harness(signedIn: true)
+        let model = await loaded(h)
+        h.web.result = .success(URL(string: "myapp://auth/link?error=unable_to_link_account")!)
+        h.server.on(
+            "POST", "/api/auth-kit/native/link-intent",
+            .json(200, ["url": "https://auth.example.com/api/auth-kit/native/link?code=x"]))
+        await model.link(redirectProvider: "microsoft", redirect: URL(string: "myapp://auth/link")!)
+        #expect(model.errorMessage == AuthUIStrings().linkEmailUnverified)
+    }
+
     @Test func deleteAccountSignsOut() async {
         let h = Harness(signedIn: true)
         let model = await loaded(h)
@@ -244,6 +275,11 @@ import Testing
         #expect(
             s.message(for: AuthError.server(status: 429, code: "TOO_MANY_REQUESTS", message: nil)) == s.tooManyAttempts)
         #expect(s.message(for: AuthError.sessionExpired) == s.sessionExpired)
+        #expect(
+            s.message(
+                for: AuthError.server(status: 400, code: "account_already_linked_to_different_user", message: nil))
+                == s.linkTakenByAnotherUser)
+        #expect(s.connectProvider("Microsoft") == "Connect Microsoft")
         #expect(s.message(for: URLError(.badURL)) == s.genericError)
     }
 
@@ -261,6 +297,8 @@ import Testing
         let h = Harness(signedIn: true)
         var config = AuthUIConfiguration()
         config.strings.signInSubtitle = "Welcome back"
+        config.methods.redirectProviders = [AuthUIRedirectProvider(id: "microsoft", name: "Microsoft")]
+        config.methods.redirectURL = URL(string: "myapp://auth/link")
         _ = AuthSignInView(client: h.client, configuration: config, google: FakeGoogle()).body
         _ = AuthAccountView(client: h.client, configuration: config).body
     }

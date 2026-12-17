@@ -263,18 +263,49 @@ public final class AuthClient {
     /// Finishes a redirect sign-in from the URL the browser ended at (`<redirect>?token=<one-time token>`).
     @discardableResult
     public func completeRedirect(_ url: URL) async throws -> AuthUser {
-        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        if let error = items.first(where: { $0.name == "error" })?.value {
-            throw AuthError.server(
-                status: 400, code: error, message: items.first(where: { $0.name == "error_description" })?.value)
-        }
+        let items = try Self.callbackItems(url)
         guard let token = items.first(where: { $0.name == "token" })?.value, !token.isEmpty else {
             throw AuthError.invalidResponse("Redirect has no token")
         }
         return try await completeSignIn(try await api.post(Endpoint.verifyOneTimeToken, json: TokenBody(token: token)))
     }
 
+    /// Query items of a callback URL; throws its `?error=` as ``AuthError/server(status:code:message:)`` (status 400).
+    static func callbackItems(_ url: URL) throws -> [URLQueryItem] {
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        if let error = items.first(where: { $0.name == "error" })?.value {
+            throw AuthError.server(
+                status: 400, code: error, message: items.first(where: { $0.name == "error_description" })?.value)
+        }
+        return items
+    }
+
     // MARK: Linked sign-in methods
+
+    /// Links a provider that has no native SDK, through the server's browser flow (server 0.1.2+). Use the native
+    /// calls for Apple and Google (``linkApple()``, ``link(with:)``).
+    ///
+    /// `redirect` must be in the server's `NATIVE_REDIRECT_URLS`. The browser ends at `<redirect>?result=linked`
+    /// or `?error=<code>` (thrown as ``AuthError/server(status:code:message:)``, e.g. `invalid_link_code`,
+    /// `session_expired`, `unable_to_link_account`, `account_already_linked_to_different_user`). The result
+    /// isn't signed, so this returns the refreshed `/list-accounts`, which is the real answer.
+    @discardableResult
+    public func linkWithRedirect(provider: String, redirect: URL) async throws -> [LinkedAccount] {
+        let bearer = try requireSessionToken()
+        let intent = try await authed {
+            try await self.api.post(
+                Endpoint.nativeLinkIntent,
+                json: LinkIntentBody(provider: provider, redirect: redirect.absoluteString), bearer: bearer)
+        }.decode(LinkIntentResponse.self)
+        let callback = try await web.authenticate(url: intent.url, callback: redirect)
+        do {
+            _ = try Self.callbackItems(callback)
+        } catch AuthError.server(let status, "session_expired", let message) {
+            _ = try await listAccounts()  // throws sessionExpired (and signs out) if the session is gone
+            throw AuthError.server(status: status, code: "session_expired", message: message)
+        }
+        return try await listAccounts()
+    }
 
     public func listAccounts() async throws -> [LinkedAccount] {
         let bearer = try requireSessionToken()

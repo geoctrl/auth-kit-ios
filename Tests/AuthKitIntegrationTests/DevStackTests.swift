@@ -192,6 +192,65 @@ struct DevStackTests {
         #expect(try await client.signInWithPasskey().id == user.id)
     }
 
+    // MARK: Linking through a redirect provider (server 0.1.2+)
+
+    static let appLink = URL(string: "authkit-dev://auth/callback")!
+
+    func signedInClient(browser: HTTPBrowser) async throws -> AuthClient {
+        let client = AuthClient(
+            configuration: AuthConfiguration(baseURL: DevStack.authURL!, store: InMemoryCredentialStore()),
+            apple: SystemAppleSignIn(), passkeys: SystemPasskeys(), web: browser)
+        let email = DevStack.uniqueEmail()
+        try await client.sendEmailCode(to: email)
+        try await client.verifyEmailCode(email: email, code: try await DevStack.latestCode(for: email))
+        return client
+    }
+
+    @Test func linkIntentValidatesRedirectAndProvider() async throws {
+        let browser = HTTPBrowser()
+        let client = try await signedInClient(browser: browser)
+        do {
+            try await client.linkWithRedirect(provider: "google", redirect: URL(string: "https://evil.example/cb")!)
+            Issue.record("bad redirect accepted")
+        } catch AuthError.server(400, let code, _) {
+            #expect(code == "INVALID_REDIRECT")
+        }
+        do {
+            try await client.linkWithRedirect(provider: "github", redirect: Self.appLink)
+            Issue.record("unknown provider accepted")
+        } catch AuthError.server(400, let code, _) {
+            #expect(code == "PROVIDER_NOT_FOUND")
+        }
+        #expect(browser.visits.isEmpty)
+    }
+
+    /// Needs the Google provider on (scripts/integration.sh sets placeholder client values). The real provider
+    /// round trip needs real keys; this checks the URL goes to Google with no credentials and works only once.
+    @Test func linkURLCarriesNoTokenAndIsSingleUse() async throws {
+        let browser = HTTPBrowser()
+        browser.extraOpens = 1
+        let client = try await signedInClient(browser: browser)
+        let rawToken = try #require(client.currentSessionToken?.split(separator: ".").first.map(String.init))
+
+        do {
+            try await client.linkWithRedirect(provider: "google", redirect: Self.appLink)
+            Issue.record("a reused link code linked")
+        } catch AuthError.server(400, let code, _) {
+            #expect(code == "invalid_link_code")
+        }
+
+        #expect(browser.visits.count == 2)
+        let first = try #require(browser.visits.first)
+        #expect(first.opened.host == DevStack.authURL!.host)
+        #expect(first.opened.path == "/api/auth-kit/native/link")
+        #expect(!first.opened.absoluteString.contains(rawToken))
+        let provider = try #require(first.firstLocation)
+        #expect(provider.host == "accounts.google.com")
+        #expect(!provider.absoluteString.contains(rawToken))
+        #expect(!first.setCookies.joined().contains(rawToken))
+        #expect(client.state.user != nil)
+    }
+
     @Test func wrongCodeIsRejected() async throws {
         let client = DevStack.client()
         let email = DevStack.uniqueEmail()

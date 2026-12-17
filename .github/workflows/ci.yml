@@ -58,8 +58,8 @@ jobs:
         with:
           repository: ${{ vars.AUTHKIT_SERVER_REPO }}
           path: server
-      - name: Integration tests against auth-kit-server 0.1.1
+      - name: Integration tests against auth-kit-server 0.1.2
         env:
           SERVER_DIR: ${{ github.workspace }}/server
-          AUTH_KIT_IMAGE: ${{ vars.AUTH_KIT_IMAGE || 'auth-kit-server:0.1.1' }}
+          AUTH_KIT_IMAGE: ${{ vars.AUTH_KIT_IMAGE || 'auth-kit-server:0.1.2' }}
         run: scripts/integration.sh

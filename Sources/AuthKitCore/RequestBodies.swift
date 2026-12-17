@@ -44,6 +44,16 @@ struct TokenBody: Codable, Sendable {
     var token: String
 }
 
+struct LinkIntentBody: Encodable, Sendable {
+    var provider: String
+    var redirect: String
+}
+
+struct LinkIntentResponse: Decodable, Sendable {
+    var url: URL
+    var expiresIn: Int?
+}
+
 struct CodeBody: Encodable, Sendable {
     var code: String
 }

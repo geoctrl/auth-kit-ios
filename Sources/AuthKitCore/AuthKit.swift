@@ -1,7 +1,7 @@
 /// Library version and the server versions it supports.
 public enum AuthKitVersion {
-    public static let current = "0.1.0"
-    /// The auth-kit-server versions this release works with.
+    public static let current = "0.1.1"
+    /// The auth-kit-server versions this release works with. `linkWithRedirect` needs 0.1.2 or later.
     public static let supportedServer = ">=0.1.0 <0.2.0"
 
     /// True when `serverVersion` (from `GET /health`) is in ``supportedServer``.

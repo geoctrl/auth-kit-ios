@@ -10,14 +10,14 @@ Native sign-in for apps that run an auth-kit server (Better Auth). Email codes, 
 
 iOS 17+ (macOS 14+ also builds). Swift 6, strict concurrency.
 
-**Supported server versions: `>=0.1.0 <0.2.0`** (`AuthKitVersion.supportedServer`). Tests pin `auth-kit-server:0.1.1`.
+**Supported server versions: `>=0.1.0 <0.2.0`** (`AuthKitVersion.supportedServer`); `linkWithRedirect` needs 0.1.2+. Tests pin `auth-kit-server:0.1.2`.
 
 ## Install
 
 Swift Package Manager, from a plain tag:
 
 ```swift
-.package(url: "https://github.com/<owner>/auth-kit-ios-client", from: "0.1.0")
+.package(url: "https://github.com/<owner>/auth-kit-ios-client", from: "0.1.1")
 ```
 
 Then add `AuthKitCore`, plus `AuthKitUI` and/or `AuthKitGoogle` if you want them. While changing the app and this package together, add the local checkout in Xcode instead (File → Add Package Dependencies → Add Local…), and switch back to a tag before shipping.
@@ -49,7 +49,7 @@ await auth.restore()   // confirms a saved session; offline, the saved user stay
 | Apple | *Sign in with Apple* capability | `APPLE_BUNDLE_IDS` includes your bundle id |
 | Google | URL type = your reversed iOS client id; call `GoogleIDTokenProvider.handle(url)` in `onOpenURL` | `GOOGLE_CLIENT_IDS` includes the iOS client id |
 | Passkeys | Associated Domains: `webcredentials:<rpID>`; serve the AASA file on `https://<rpID>` (no redirects) | `PASSKEY_RP_ID=<rpID>`, `PASSKEY_ORIGINS` includes `https://<rpID>` |
-| Browser sign-in | a custom URL scheme or universal link to return to | `NATIVE_REDIRECT_URLS` includes it |
+| Browser sign-in and linking | a custom URL scheme or universal link to return to | `NATIVE_REDIRECT_URLS` includes it |
 
 AASA for passkeys, at `https://<rpID>/.well-known/apple-app-site-association`, served as `application/json` with no redirect:
 
@@ -95,6 +95,8 @@ try await auth.signInWithRedirect(provider: "microsoft", redirect: URL(string: "
 let accounts = try await auth.listAccounts()     // can be [] for email-code users
 try await auth.linkApple()
 try await auth.link(with: google)
+try await auth.linkWithRedirect(provider: "microsoft",        // providers with no native SDK (server 0.1.2+);
+                                redirect: URL(string: "myapp://auth/link")!)  // returns the refreshed list
 try await auth.unlinkAccount(accounts[0])        // needs a fresh session
 
 // Sign out, delete
@@ -145,6 +147,8 @@ AuthSignInView(client: auth, configuration: ui, google: google)   // google opti
 NavigationStack { AuthAccountView(client: auth, configuration: ui, google: google) }
 ```
 
+For providers without a native SDK, set `methods.redirectProviders` (e.g. `[.init(id: "microsoft", name: "Microsoft")]`) and `methods.redirectURL`; the account screen offers to connect them through the browser. Apple and Google always link natively.
+
 The sign-in screen signs in through `auth`; watch `auth.state` to move on. The account screen lists linked methods and passkeys, offers to connect Apple, Google and a passkey, and has sign out and delete account (with a confirmation). Every string is in `AuthUIStrings`, with neutral English defaults. For a custom layout, use `SignInModel` and `AccountModel` directly.
 
 App Store rules to keep in mind: offering Google means also offering Sign in with Apple, and account deletion must be reachable in the app (`AuthAccountView` has it).
@@ -156,11 +160,11 @@ swift build -Xswiftc -warnings-as-errors
 swift test                                    # unit tests, URLProtocol-mocked
 swift format lint -r --strict Sources Tests Package.swift
 xcodebuild test -scheme AuthKit-Package -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
-scripts/integration.sh                        # against auth-kit-server:0.1.1 via ../server/compose.yaml
+scripts/integration.sh                        # against auth-kit-server:0.1.2 via ../server/compose.yaml
 scripts/integration.sh simulator              # same, on the simulator
 ```
 
-The integration tests sign in with an email code read from the server's fake-backend, fetch a JWT, check the server version, register and use a passkey through a software authenticator (iOS-style `https://<rpID>` origin), and exercise the sign-up gate and deletion. They're skipped unless `AUTHKIT_INTEGRATION_URL` and `AUTHKIT_FAKE_BACKEND_URL` are set (see `.env.example`). The stack uses compose project `authkit-ios` on ports 3130/3230/5437.
+The integration tests sign in with an email code read from the server's fake-backend, fetch a JWT, check the server version, register and use a passkey through a software authenticator (iOS-style `https://<rpID>` origin), exercise the sign-up gate and deletion, check `Origin`/cookie handling (another host, a cookie-keeping session), and check redirect linking up to the provider (link-intent validation; the link URL holds no credentials and works once). The script turns Google on with placeholder client values for that; a real provider round trip needs real keys. They're skipped unless `AUTHKIT_INTEGRATION_URL` and `AUTHKIT_FAKE_BACKEND_URL` are set (see `.env.example`). The stack uses compose project `authkit-ios` on ports 3130/3230/5437.
 
 The Keychain test skips in hostless simulator test runs (no Keychain entitlement there); the passkey spike app covers the Keychain on a device.
 

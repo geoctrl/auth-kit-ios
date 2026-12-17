@@ -62,6 +62,13 @@ public struct AuthAccountView: View {
                 if let google, !model.isLinked(google.providerID) {
                     Button(strings.connectGoogle) { Task { await model.link(with: google) } }
                 }
+                if let redirect = configuration.methods.redirectURL {
+                    ForEach(configuration.methods.redirectProviders.filter { !model.isLinked($0.id) }) { provider in
+                        Button(strings.connectProvider(provider.name)) {
+                            Task { await model.link(redirectProvider: provider.id, redirect: redirect) }
+                        }
+                    }
+                }
                 if configuration.methods.passkey {
                     Button {
                         Task { await model.addPasskey(name: Self.deviceName) }

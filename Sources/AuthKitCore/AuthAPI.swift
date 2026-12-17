@@ -34,6 +34,7 @@ enum Endpoint {
     static let signInSocial = "/api/auth/sign-in/social"
     static let appleAuthorizationCode = "/api/auth-kit/apple/authorization-code"
     static let nativeStart = "/api/auth-kit/native/start"
+    static let nativeLinkIntent = "/api/auth-kit/native/link-intent"
     static let verifyOneTimeToken = "/api/auth/one-time-token/verify"
     static let passkeyRegisterOptions = "/api/auth/passkey/generate-register-options"
     static let passkeyVerifyRegistration = "/api/auth/passkey/verify-registration"
