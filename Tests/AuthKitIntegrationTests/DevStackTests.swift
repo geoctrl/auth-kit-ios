@@ -192,7 +192,7 @@ struct DevStackTests {
         #expect(try await client.signInWithPasskey().id == user.id)
     }
 
-    // MARK: Linking through a redirect provider (server 0.1.2+)
+    // MARK: Linking through a redirect provider (server 0.1.3+)
 
     static let appLink = URL(string: "authkit-dev://auth/callback")!
 
@@ -222,6 +222,35 @@ struct DevStackTests {
             #expect(code == "PROVIDER_NOT_FOUND")
         }
         #expect(browser.visits.isEmpty)
+
+        // The client always sends a valid challenge; check the server's rule with a raw call.
+        var raw = URLRequest(url: DevStack.authURL!.appendingPathComponent("api/auth-kit/native/link-intent"))
+        raw.httpMethod = "POST"
+        raw.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        raw.setValue("Bearer \(client.currentSessionToken!)", forHTTPHeaderField: "Authorization")
+        raw.httpBody = try JSONSerialization.data(withJSONObject: [
+            "provider": "google", "redirect": Self.appLink.absoluteString, "codeChallenge": "short",
+        ])
+        let (data, response) = try await URLSession.shared.data(for: raw)
+        #expect((response as? HTTPURLResponse)?.statusCode == 400)
+        #expect(String(decoding: data, as: UTF8.self).contains("INVALID_CODE_CHALLENGE"))
+    }
+
+    /// The provider can't run without real keys, so the browser stands in for its return with a ticket the
+    /// server never issued: the client's confirm call reaches the real server and is refused.
+    @Test func confirmRejectsATicketTheServerDidNotIssue() async throws {
+        let browser = HTTPBrowser()
+        browser.forcedResult = URL(string: "\(Self.appLink.absoluteString)?result=pending&ticket=not-a-real-ticket")
+        let client = try await signedInClient(browser: browser)
+        do {
+            try await client.linkWithRedirect(provider: "google", redirect: Self.appLink)
+            Issue.record("a made-up ticket linked")
+        } catch AuthError.server(400, let code, _) {
+            #expect(code == "INVALID_TICKET")
+        }
+        #expect(browser.visits.first?.firstLocation?.host == "accounts.google.com")
+        #expect(client.state.user != nil)
+        #expect(try await client.listAccounts().isEmpty)
     }
 
     /// Needs the Google provider on (scripts/integration.sh sets placeholder client values). The real provider

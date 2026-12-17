@@ -199,8 +199,14 @@ public final class FakeWeb: WebAuthenticationPresenting {
         self.result = result
     }
 
+    /// Runs when the sheet opens, before ``delay`` passes (e.g. to sign out mid-flow).
+    public var onOpen: (() -> Void)?
+    public var delay: TimeInterval = 0
+
     public func authenticate(url: URL, callback: URL) async throws -> URL {
         opened.append((url, callback))
+        onOpen?()
+        if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
         return try result.get()
     }
 }

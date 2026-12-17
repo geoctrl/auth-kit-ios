@@ -5,7 +5,7 @@
 # Env: SERVER_DIR (default ../server), AUTH_KIT_IMAGE (default the pinned tag below), SIMULATOR_ID, KEEP_STACK=1.
 set -euo pipefail
 
-PINNED_IMAGE="auth-kit-server:0.1.2"
+PINNED_IMAGE="auth-kit-server:0.1.3"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SERVER_DIR="${SERVER_DIR:-$ROOT/../server}"
 [ -f "$SERVER_DIR/compose.yaml" ] || SERVER_DIR="$ROOT/../../server"  # from a worktree

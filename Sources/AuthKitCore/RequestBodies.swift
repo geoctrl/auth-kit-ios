@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 struct SendCodeBody: Encodable, Sendable {
@@ -47,6 +48,27 @@ struct TokenBody: Codable, Sendable {
 struct LinkIntentBody: Encodable, Sendable {
     var provider: String
     var redirect: String
+    var codeChallenge: String
+}
+
+struct LinkConfirmBody: Encodable, Sendable {
+    var ticket: String
+    var codeVerifier: String
+}
+
+/// PKCE-style proof that the app confirming a link is the one that started it. Kept in memory only.
+struct LinkVerifier: Sendable {
+    let verifier: String
+
+    init() {
+        var generator = SystemRandomNumberGenerator()
+        verifier = Data((0..<32).map { _ in UInt8.random(in: 0...255, using: &generator) }).base64URLEncoded
+    }
+
+    init(verifier: String) { self.verifier = verifier }
+
+    /// base64url-no-pad(SHA-256(verifier)), 43 characters.
+    var challenge: String { Data(SHA256.hash(data: Data(verifier.utf8))).base64URLEncoded }
 }
 
 struct LinkIntentResponse: Decodable, Sendable {

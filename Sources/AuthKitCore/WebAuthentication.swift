@@ -9,6 +9,11 @@ public protocol WebAuthenticationPresenting {
 
 /// `ASWebAuthenticationSession`. A custom-scheme `callback` works everywhere; an `https` callback
 /// (universal link) needs iOS 17.4 / macOS 14.4 and the app's associated domain.
+///
+/// Cookies persist for the whole browser session in both modes, which the redirect flows need (the provider's
+/// OAuth state and the server's link-flow cookie). With `prefersEphemeralSession` off (the default) the sheet
+/// also shares Safari's cookies, so a person already signed in to the provider isn't asked again; on, it starts
+/// with an empty jar and keeps nothing afterwards.
 @MainActor
 public final class SystemWebAuthentication: NSObject, WebAuthenticationPresenting {
     public var prefersEphemeralSession: Bool

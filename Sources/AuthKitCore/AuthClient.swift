@@ -282,28 +282,50 @@ public final class AuthClient {
 
     // MARK: Linked sign-in methods
 
-    /// Links a provider that has no native SDK, through the server's browser flow (server 0.1.2+). Use the native
+    /// Links a provider that has no native SDK, through the server's browser flow (server 0.1.3+). Use the native
     /// calls for Apple and Google (``linkApple()``, ``link(with:)``).
     ///
-    /// `redirect` must be in the server's `NATIVE_REDIRECT_URLS`. The browser ends at `<redirect>?result=linked`
-    /// or `?error=<code>` (thrown as ``AuthError/server(status:code:message:)``, e.g. `invalid_link_code`,
-    /// `session_expired`, `unable_to_link_account`, `account_already_linked_to_different_user`). The result
-    /// isn't signed, so this returns the refreshed `/list-accounts`, which is the real answer.
+    /// Sends a code challenge with the link intent, opens the link URL in the browser sheet, and when the browser
+    /// comes back with `?result=pending&ticket=…`, confirms that ticket with the matching verifier. Only tickets
+    /// from a link started here are ever confirmed. `redirect` must be in the server's `NATIVE_REDIRECT_URLS`.
+    ///
+    /// Errors: `?error=<code>` from the browser and the confirm step's codes are thrown as
+    /// ``AuthError/server(status:code:message:)`` (e.g. `invalid_link_code`, `session_expired`,
+    /// `unable_to_link_account`, `account_already_linked_to_different_user`, `INVALID_TICKET`,
+    /// `ACCOUNT_ALREADY_LINKED`). Returns the refreshed `/list-accounts`.
     @discardableResult
     public func linkWithRedirect(provider: String, redirect: URL) async throws -> [LinkedAccount] {
+        try await linkWithRedirect(provider: provider, redirect: redirect, verifier: LinkVerifier())
+    }
+
+    func linkWithRedirect(provider: String, redirect: URL, verifier: LinkVerifier) async throws -> [LinkedAccount] {
         let bearer = try requireSessionToken()
+        let body = LinkIntentBody(
+            provider: provider, redirect: redirect.absoluteString, codeChallenge: verifier.challenge)
         let intent = try await authed {
-            try await self.api.post(
-                Endpoint.nativeLinkIntent,
-                json: LinkIntentBody(provider: provider, redirect: redirect.absoluteString), bearer: bearer)
+            try await self.api.post(Endpoint.nativeLinkIntent, json: body, bearer: bearer)
         }.decode(LinkIntentResponse.self)
         let callback = try await web.authenticate(url: intent.url, callback: redirect)
+        let items: [URLQueryItem]
         do {
-            _ = try Self.callbackItems(callback)
+            items = try Self.callbackItems(callback)
         } catch AuthError.server(let status, "session_expired", let message) {
             _ = try await listAccounts()  // throws sessionExpired (and signs out) if the session is gone
             throw AuthError.server(status: status, code: "session_expired", message: message)
         }
+        let result = items.first { $0.name == "result" }?.value
+        if result == "pending" {
+            guard let ticket = items.first(where: { $0.name == "ticket" })?.value, !ticket.isEmpty else {
+                throw AuthError.invalidResponse("Link callback has no ticket")
+            }
+            guard currentSessionToken == bearer else { throw AuthError.sessionExpired }
+            _ = try await authed {
+                try await self.api.post(
+                    Endpoint.nativeLinkConfirm, json: LinkConfirmBody(ticket: ticket, codeVerifier: verifier.verifier),
+                    bearer: bearer)
+            }
+        }
+        // `linked` means it already was; anything else is only a hint. The list is the answer.
         return try await listAccounts()
     }
 

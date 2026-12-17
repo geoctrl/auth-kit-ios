@@ -10,14 +10,14 @@ Native sign-in for apps that run an auth-kit server (Better Auth). Email codes, 
 
 iOS 17+ (macOS 14+ also builds). Swift 6, strict concurrency.
 
-**Supported server versions: `>=0.1.0 <0.2.0`** (`AuthKitVersion.supportedServer`); `linkWithRedirect` needs 0.1.2+. Tests pin `auth-kit-server:0.1.2`.
+**Supported server versions: `>=0.1.3 <0.2.0`** (`AuthKitVersion.supportedServer`). Tests pin `auth-kit-server:0.1.3`.
 
 ## Install
 
 Swift Package Manager, from a plain tag:
 
 ```swift
-.package(url: "https://github.com/<owner>/auth-kit-ios-client", from: "0.1.1")
+.package(url: "https://github.com/<owner>/auth-kit-ios-client", from: "0.1.2")
 ```
 
 Then add `AuthKitCore`, plus `AuthKitUI` and/or `AuthKitGoogle` if you want them. While changing the app and this package together, add the local checkout in Xcode instead (File → Add Package Dependencies → Add Local…), and switch back to a tag before shipping.
@@ -50,6 +50,8 @@ await auth.restore()   // confirms a saved session; offline, the saved user stay
 | Google | URL type = your reversed iOS client id; call `GoogleIDTokenProvider.handle(url)` in `onOpenURL` | `GOOGLE_CLIENT_IDS` includes the iOS client id |
 | Passkeys | Associated Domains: `webcredentials:<rpID>`; serve the AASA file on `https://<rpID>` (no redirects) | `PASSKEY_RP_ID=<rpID>`, `PASSKEY_ORIGINS` includes `https://<rpID>` |
 | Browser sign-in and linking | a custom URL scheme or universal link to return to | `NATIVE_REDIRECT_URLS` includes it |
+
+The browser sheet (`ASWebAuthenticationSession`) keeps cookies for the whole flow, which the provider round trip needs. By default it also shares Safari's cookies; `SystemWebAuthentication(prefersEphemeralSession: true)` starts each flow with an empty jar instead.
 
 AASA for passkeys, at `https://<rpID>/.well-known/apple-app-site-association`, served as `application/json` with no redirect:
 
@@ -95,8 +97,9 @@ try await auth.signInWithRedirect(provider: "microsoft", redirect: URL(string: "
 let accounts = try await auth.listAccounts()     // can be [] for email-code users
 try await auth.linkApple()
 try await auth.link(with: google)
-try await auth.linkWithRedirect(provider: "microsoft",        // providers with no native SDK (server 0.1.2+);
-                                redirect: URL(string: "myapp://auth/link")!)  // returns the refreshed list
+try await auth.linkWithRedirect(provider: "microsoft",        // providers with no native SDK: browser sheet,
+                                redirect: URL(string: "myapp://auth/link")!)  // then a verifier-bound confirm;
+                                                                              // returns the refreshed list
 try await auth.unlinkAccount(accounts[0])        // needs a fresh session
 
 // Sign out, delete
@@ -128,7 +131,8 @@ Everything throws `AuthError`. The cases you'll handle:
 | `.signUpNotAllowed(message:)` | your backend's sign-up gate said no; show its message |
 | `.reauthenticationRequired` | unlink/delete need a sign-in from the last day; sign in again, then retry |
 | `.sessionExpired` | the session ended; the client is now signed out |
-| `.server(status:code:message:)` | anything else from Better Auth, e.g. `INVALID_OTP`, `OTP_EXPIRED` |
+| `.rateLimited(retryAfter:)` | `429`; `retryAfter` is the server's `Retry-After` in seconds |
+| `.server(status:code:message:)` | anything else, e.g. `INVALID_OTP`, `OTP_EXPIRED`, link errors such as `ACCOUNT_ALREADY_LINKED` |
 
 ## Use the screens (AuthKitUI)
 
@@ -160,11 +164,11 @@ swift build -Xswiftc -warnings-as-errors
 swift test                                    # unit tests, URLProtocol-mocked
 swift format lint -r --strict Sources Tests Package.swift
 xcodebuild test -scheme AuthKit-Package -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
-scripts/integration.sh                        # against auth-kit-server:0.1.2 via ../server/compose.yaml
+scripts/integration.sh                        # against auth-kit-server:0.1.3 via ../server/compose.yaml
 scripts/integration.sh simulator              # same, on the simulator
 ```
 
-The integration tests sign in with an email code read from the server's fake-backend, fetch a JWT, check the server version, register and use a passkey through a software authenticator (iOS-style `https://<rpID>` origin), exercise the sign-up gate and deletion, check `Origin`/cookie handling (another host, a cookie-keeping session), and check redirect linking up to the provider (link-intent validation; the link URL holds no credentials and works once). The script turns Google on with placeholder client values for that; a real provider round trip needs real keys. They're skipped unless `AUTHKIT_INTEGRATION_URL` and `AUTHKIT_FAKE_BACKEND_URL` are set (see `.env.example`). The stack uses compose project `authkit-ios` on ports 3130/3230/5437.
+The integration tests sign in with an email code read from the server's fake-backend, fetch a JWT, check the server version, register and use a passkey through a software authenticator (iOS-style `https://<rpID>` origin), exercise the sign-up gate and deletion, check `Origin`/cookie handling (another host, a cookie-keeping session), and check redirect linking up to the provider (link-intent validation including the code challenge; the link URL holds no credentials and works once; the confirm step refuses a ticket the server didn't issue). The script turns Google on with placeholder client values for that; a real provider round trip needs real keys. They're skipped unless `AUTHKIT_INTEGRATION_URL` and `AUTHKIT_FAKE_BACKEND_URL` are set (see `.env.example`). The stack uses compose project `authkit-ios` on ports 3130/3230/5437.
 
 The Keychain test skips in hostless simulator test runs (no Keychain entitlement there); the passkey spike app covers the Keychain on a device.
 

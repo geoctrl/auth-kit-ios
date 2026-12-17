@@ -35,6 +35,7 @@ enum Endpoint {
     static let appleAuthorizationCode = "/api/auth-kit/apple/authorization-code"
     static let nativeStart = "/api/auth-kit/native/start"
     static let nativeLinkIntent = "/api/auth-kit/native/link-intent"
+    static let nativeLinkConfirm = "/api/auth-kit/native/link-confirm"
     static let verifyOneTimeToken = "/api/auth/one-time-token/verify"
     static let passkeyRegisterOptions = "/api/auth/passkey/generate-register-options"
     static let passkeyVerifyRegistration = "/api/auth/passkey/verify-registration"
@@ -131,14 +132,16 @@ struct AuthAPI: Sendable {
         }
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse("Not HTTP") }
         guard (200..<300).contains(http.statusCode) else {
-            throw Self.error(status: http.statusCode, data: data)
+            throw Self.error(
+                status: http.statusCode, data: data, retryAfter: http.value(forHTTPHeaderField: "Retry-After"))
         }
         return APIResponse(data: data, http: http)
     }
 
-    static func error(status: Int, data: Data) -> AuthError {
+    static func error(status: Int, data: Data, retryAfter: String? = nil) -> AuthError {
         let body = try? JSONDecoder().decode(BetterAuthError.self, from: data)
         if status == 401 { return .unauthorized }
+        if status == 429 { return .rateLimited(retryAfter: retryAfter.flatMap { TimeInterval($0) }) }
         if status == 403, body?.code == "SIGN_UP_NOT_ALLOWED" { return .signUpNotAllowed(message: body?.message) }
         return .server(status: status, code: body?.code, message: body?.message)
     }

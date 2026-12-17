@@ -48,6 +48,8 @@ public struct AuthUIStrings: Sendable {
     public var linkEmailUnverified = "That account's email isn't verified, so it can't be connected."
     public var linkTakenByAnotherUser = "That account is already connected to a different user."
     public var linkExpired = "That took too long. Try connecting again."
+    public var linkFailed = "Couldn't connect that account. Try again."
+    public var linkAlreadyLinked = "That account is already connected."
     /// Display names for provider ids from `/list-accounts`.
     public var providerNames: [String: String] = [
         "apple": "Apple", "google": "Google", "credential": "Email and password",
@@ -68,6 +70,7 @@ public struct AuthUIStrings: Sendable {
         case .signUpNotAllowed(let message): return message ?? signUpNotAllowed
         case .unauthorized, .sessionExpired, .notSignedIn: return sessionExpired
         case .reauthenticationRequired: return reauthenticationRequired
+        case .rateLimited: return tooManyAttempts
         case .server(_, let code, _):
             switch code {
             case "INVALID_OTP", "INVALID_CODE": return invalidCode
@@ -78,6 +81,8 @@ public struct AuthUIStrings: Sendable {
             case "account_already_linked_to_different_user": return linkTakenByAnotherUser
             case "invalid_link_code": return linkExpired
             case "session_expired": return reauthenticationRequired
+            case "ACCOUNT_ALREADY_LINKED": return linkAlreadyLinked
+            case "INVALID_TICKET", "INVALID_CODE_VERIFIER", "USER_MISMATCH", "link_failed": return linkFailed
             default: return genericError
             }
         default: return genericError

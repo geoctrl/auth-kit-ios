@@ -14,6 +14,8 @@ public enum AuthError: Error, Equatable, Sendable {
     case notSignedIn
     /// The session ended (signed out elsewhere or expired); the client is now signed out.
     case sessionExpired
+    /// Too many requests (`429`). `retryAfter` is the server's `Retry-After`, in seconds, when it sent one.
+    case rateLimited(retryAfter: TimeInterval?)
     /// The call needs a recent sign-in (unlink, delete account). Sign in again, then retry.
     case reauthenticationRequired
     /// The person closed the sheet or browser.
@@ -34,6 +36,7 @@ extension AuthError: LocalizedError {
         case .unauthorized, .sessionExpired: "Your session ended. Please sign in again."
         case .signUpNotAllowed(let message): message ?? "Sign-up isn't open for this email."
         case .notSignedIn: "You're signed out."
+        case .rateLimited: "Too many tries. Wait a minute, then try again."
         case .reauthenticationRequired: "For your security, sign in again to do this."
         case .canceled: "Canceled."
         case .credentialUnavailable: "Sign-in didn't finish. Try again."

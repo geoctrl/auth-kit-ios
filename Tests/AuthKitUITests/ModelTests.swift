@@ -208,7 +208,9 @@ import Testing
     @Test func linkRedirectProviderShowsServerList() async throws {
         let h = Harness(signedIn: true)
         let model = await loaded(h)
-        h.web.result = .success(URL(string: "myapp://auth/link?result=linked")!)
+        h.web.result = .success(URL(string: "myapp://auth/link?result=pending&ticket=t")!)
+        h.server.on(
+            "POST", "/api/auth-kit/native/link-confirm", .json(200, ["linked": true, "providerId": "microsoft"]))
         h.server.on(
             "POST", "/api/auth-kit/native/link-intent",
             .json(200, ["url": "https://auth.example.com/api/auth-kit/native/link?code=x", "expiresIn": 180]))
@@ -280,6 +282,11 @@ import Testing
                 for: AuthError.server(status: 400, code: "account_already_linked_to_different_user", message: nil))
                 == s.linkTakenByAnotherUser)
         #expect(s.connectProvider("Microsoft") == "Connect Microsoft")
+        #expect(s.message(for: AuthError.rateLimited(retryAfter: 5)) == s.tooManyAttempts)
+        #expect(
+            s.message(for: AuthError.server(status: 409, code: "ACCOUNT_ALREADY_LINKED", message: nil))
+                == s.linkAlreadyLinked)
+        #expect(s.message(for: AuthError.server(status: 400, code: "INVALID_TICKET", message: nil)) == s.linkFailed)
         #expect(s.message(for: URLError(.badURL)) == s.genericError)
     }
 
