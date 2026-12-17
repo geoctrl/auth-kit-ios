@@ -1,3 +1,4 @@
+import AuthKitTestSupport
 import Foundation
 import Testing
 
@@ -69,14 +70,6 @@ import Testing
         #expect(r.header("Authorization") == "Bearer session-1")
         #expect(r.json["provider"] as? String == "apple")
         #expect(h.server.requests("POST", "/api/auth-kit/apple/authorization-code").count == 1)
-    }
-}
-
-@MainActor
-struct FakeGoogle: SocialIDTokenProvider {
-    let providerID = "google"
-    func idToken() async throws -> SocialIDToken {
-        SocialIDToken(provider: "google", token: "google-jwt", accessToken: "access")
     }
 }
 

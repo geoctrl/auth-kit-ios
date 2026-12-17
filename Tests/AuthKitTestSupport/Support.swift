@@ -1,33 +1,34 @@
+import AuthKitCore
 import Foundation
 import os
 
-@testable import AuthKitCore
-
 /// Routes requests from one test's URLSession to that test's handlers.
-final class MockServer: Sendable {
-    struct Request: Sendable {
-        var method: String
-        var path: String
-        var query: [String: String]
-        var headers: [String: String]
-        var body: Data?
+public final class MockServer: Sendable {
+    public struct Request: Sendable {
+        public var method: String
+        public var path: String
+        public var query: [String: String]
+        public var headers: [String: String]
+        public var body: Data?
 
-        func header(_ name: String) -> String? {
+        public func header(_ name: String) -> String? {
             headers.first { $0.key.caseInsensitiveCompare(name) == .orderedSame }?.value
         }
 
-        var json: [String: Any] {
+        public var json: [String: Any] {
             body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
         }
     }
 
-    struct Response: Sendable {
-        var status: Int
-        var headers: [String: String] = [:]
-        var body: Data = Data()
-        var delay: TimeInterval = 0
+    public struct Response: Sendable {
+        public var status: Int
+        public var headers: [String: String] = [:]
+        public var body: Data = Data()
+        public var delay: TimeInterval = 0
 
-        static func json(_ status: Int = 200, _ object: Any, headers: [String: String] = [:], delay: TimeInterval = 0)
+        public static func json(
+            _ status: Int = 200, _ object: Any, headers: [String: String] = [:], delay: TimeInterval = 0
+        )
             -> Response
         {
             var h = headers
@@ -36,36 +37,36 @@ final class MockServer: Sendable {
             return Response(status: status, headers: h, body: data, delay: delay)
         }
 
-        static func error(_ status: Int, code: String, message: String = "nope") -> Response {
+        public static func error(_ status: Int, code: String, message: String = "nope") -> Response {
             .json(status, ["code": code, "message": message])
         }
 
-        static let networkFailure = Response(status: -1)
+        public static let networkFailure = Response(status: -1)
     }
 
-    typealias Handler = @Sendable (Request) -> Response
+    public typealias Handler = @Sendable (Request) -> Response
 
-    let id = UUID().uuidString
+    public let id = UUID().uuidString
     private let state = OSAllocatedUnfairLock<(routes: [String: Handler], log: [Request])>(initialState: ([:], []))
 
-    init() { MockURLProtocol.register(self) }
+    public init() { MockURLProtocol.register(self) }
     deinit { MockURLProtocol.unregister(id) }
 
-    func on(_ method: String, _ path: String, _ handler: @escaping Handler) {
+    public func on(_ method: String, _ path: String, _ handler: @escaping Handler) {
         state.withLock { $0.routes["\(method) \(path)"] = handler }
     }
 
-    func on(_ method: String, _ path: String, _ response: Response) {
+    public func on(_ method: String, _ path: String, _ response: Response) {
         on(method, path) { _ in response }
     }
 
-    var requests: [Request] { state.withLock { $0.log } }
+    public var requests: [Request] { state.withLock { $0.log } }
 
-    func requests(_ method: String, _ path: String) -> [Request] {
+    public func requests(_ method: String, _ path: String) -> [Request] {
         requests.filter { $0.method == method && $0.path == path }
     }
 
-    func handle(_ r: Request) -> Response {
+    public func handle(_ r: Request) -> Response {
         let handler = state.withLock { s -> Handler? in
             s.log.append(r)
             return s.routes["\(r.method) \(r.path)"]
@@ -73,7 +74,7 @@ final class MockServer: Sendable {
         return handler?(r) ?? .json(404, ["code": "NOT_FOUND", "message": "\(r.method) \(r.path)"])
     }
 
-    var session: URLSession {
+    public var session: URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockURLProtocol.self]
         config.httpAdditionalHeaders = ["X-Mock-ID": id]
@@ -145,19 +146,19 @@ final class MockURLProtocol: URLProtocol, @unchecked Sendable {
 }
 
 @MainActor
-final class FakeApple: AppleSignInPresenting {
-    var credential: AppleIDCredential
-    var error: AuthError?
-    var nonces: [AppleNonce] = []
+public final class FakeApple: AppleSignInPresenting {
+    public var credential: AppleIDCredential
+    public var error: AuthError?
+    public var nonces: [AppleNonce] = []
 
-    init(
+    public init(
         _ credential: AppleIDCredential = AppleIDCredential(
             identityToken: "apple-id-token", authorizationCode: "code-1")
     ) {
         self.credential = credential
     }
 
-    func credential(nonce: AppleNonce) async throws -> AppleIDCredential {
+    public func credential(nonce: AppleNonce) async throws -> AppleIDCredential {
         nonces.append(nonce)
         if let error { throw error }
         return credential
@@ -165,19 +166,20 @@ final class FakeApple: AppleSignInPresenting {
 }
 
 @MainActor
-final class FakePasskeys: PasskeyPresenting {
-    var registrations: [PasskeyRegistrationRequest] = []
-    var assertions: [PasskeyAssertionRequest] = []
-    var error: AuthError?
+public final class FakePasskeys: PasskeyPresenting {
+    public init() {}
+    public var registrations: [PasskeyRegistrationRequest] = []
+    public var assertions: [PasskeyAssertionRequest] = []
+    public var error: AuthError?
 
-    func register(_ request: PasskeyRegistrationRequest) async throws -> PasskeyRegistrationResult {
+    public func register(_ request: PasskeyRegistrationRequest) async throws -> PasskeyRegistrationResult {
         registrations.append(request)
         if let error { throw error }
         return PasskeyRegistrationResult(
             credentialID: Data([1, 2, 3]), clientDataJSON: Data("client".utf8), attestationObject: Data([9, 9]))
     }
 
-    func assert(_ request: PasskeyAssertionRequest) async throws -> PasskeyAssertionResult {
+    public func assert(_ request: PasskeyAssertionRequest) async throws -> PasskeyAssertionResult {
         assertions.append(request)
         if let error { throw error }
         return PasskeyAssertionResult(
@@ -187,64 +189,65 @@ final class FakePasskeys: PasskeyPresenting {
 }
 
 @MainActor
-final class FakeWeb: WebAuthenticationPresenting {
-    var result: Result<URL, AuthError>
-    var opened: [(url: URL, callback: URL)] = []
+public final class FakeWeb: WebAuthenticationPresenting {
+    public var result: Result<URL, AuthError>
+    public var opened: [(url: URL, callback: URL)] = []
 
-    init(_ result: Result<URL, AuthError> = .success(URL(string: "myapp://auth?token=ott-1")!)) {
+    public init(_ result: Result<URL, AuthError> = .success(URL(string: "myapp://auth?token=ott-1")!)) {
         self.result = result
     }
 
-    func authenticate(url: URL, callback: URL) async throws -> URL {
+    public func authenticate(url: URL, callback: URL) async throws -> URL {
         opened.append((url, callback))
         return try result.get()
     }
 }
 
 /// A clock tests can move.
-final class TestClock: Sendable {
+public final class TestClock: Sendable {
+    public init() {}
     private let value = OSAllocatedUnfairLock(initialState: Date(timeIntervalSince1970: 1_800_000_000))
-    var now: Date { value.withLock { $0 } }
-    func advance(_ seconds: TimeInterval) { value.withLock { $0 += seconds } }
+    public var now: Date { value.withLock { $0 } }
+    public func advance(_ seconds: TimeInterval) { value.withLock { $0 += seconds } }
 }
 
-enum Fixtures {
-    static let baseURL = URL(string: "https://auth.example.com")!
-    static var user: [String: Any] {
+public enum Fixtures {
+    public static let baseURL = URL(string: "https://auth.example.com")!
+    public static var user: [String: Any] {
         [
             "id": "user-1", "email": "a@b.com", "emailVerified": true, "name": "Ada",
             "createdAt": "2026-12-17T00:00:00.000Z", "updatedAt": "2026-12-17T00:00:00.000Z",
         ]
     }
-    static let authUser = AuthUser(id: "user-1", email: "a@b.com", emailVerified: true, name: "Ada")
+    public static let authUser = AuthUser(id: "user-1", email: "a@b.com", emailVerified: true, name: "Ada")
 
-    static func jwt(exp: Date, sub: String = "user-1") -> String {
-        let header = Data(#"{"alg":"ES256","kid":"k1"}"#.utf8).base64URLEncoded
+    public static func jwt(exp: Date, sub: String = "user-1") -> String {
+        let header = Data(#"{"alg":"ES256","kid":"k1"}"#.utf8).testBase64URL
         let payload: [String: Any] = [
             "sub": sub, "exp": Int(exp.timeIntervalSince1970), "iat": Int(exp.timeIntervalSince1970) - 900,
             "email": "a@b.com", "email_verified": true, "name": NSNull(), "iss": "https://auth.example.com",
             "aud": "https://api.example.com",
         ]
-        let body = try! JSONSerialization.data(withJSONObject: payload).base64URLEncoded
+        let body = try! JSONSerialization.data(withJSONObject: payload).testBase64URL
         return "\(header).\(body).c2ln"
     }
 }
 
 @MainActor
-struct Harness {
-    let server = MockServer()
-    let store: InMemoryCredentialStore
-    let apple = FakeApple()
-    let passkeys = FakePasskeys()
-    let web = FakeWeb()
-    let clock = TestClock()
-    let client: AuthClient
+public struct Harness {
+    public let server = MockServer()
+    public let store: InMemoryCredentialStore
+    public let apple = FakeApple()
+    public let passkeys = FakePasskeys()
+    public let web = FakeWeb()
+    public let clock = TestClock()
+    public let client: AuthClient
 
-    init(signedIn: Bool = false, savedUser: Bool = true, rpID: String? = nil) {
+    public init(signedIn: Bool = false, savedUser: Bool = true, rpID: String? = nil) {
         var initial: [String: Data] = [:]
         if signedIn {
-            initial[CredentialKey.sessionToken] = Data("session-1".utf8)
-            if savedUser { initial[CredentialKey.user] = try! JSONEncoder().encode(Fixtures.authUser) }
+            initial["session-token"] = Data("session-1".utf8)
+            if savedUser { initial["user"] = try! JSONEncoder().encode(Fixtures.authUser) }
         }
         store = InMemoryCredentialStore(initial)
         let config = AuthConfiguration(
@@ -254,14 +257,31 @@ struct Harness {
             configuration: config, apple: apple, passkeys: passkeys, web: web, now: { clock.now })
     }
 
-    var storedToken: String? {
-        (try? store.read(CredentialKey.sessionToken)).flatMap { $0.flatMap { String(data: $0, encoding: .utf8) } }
+    public var storedToken: String? {
+        (try? store.read("session-token")).flatMap { $0.flatMap { String(data: $0, encoding: .utf8) } }
     }
 
     /// Answers sign-in calls like Better Auth: a session token in `set-auth-token`.
-    func signInResponse(token: String = "session-2", includeUser: Bool = true) -> MockServer.Response {
+    public func signInResponse(token: String = "session-2", includeUser: Bool = true) -> MockServer.Response {
         var body: [String: Any] = ["token": token]
         if includeUser { body["user"] = Fixtures.user }
         return .json(200, body, headers: ["set-auth-token": token])
+    }
+}
+
+extension Data {
+    /// Base64url without padding.
+    public var testBase64URL: String {
+        base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+}
+
+@MainActor
+public struct FakeGoogle: SocialIDTokenProvider {
+    public init() {}
+    public let providerID = "google"
+    public func idToken() async throws -> SocialIDToken {
+        SocialIDToken(provider: "google", token: "google-jwt", accessToken: "access")
     }
 }

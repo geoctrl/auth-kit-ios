@@ -1,3 +1,4 @@
+import AuthKitTestSupport
 import Foundation
 import Testing
 
@@ -23,7 +24,7 @@ import Testing
         #expect(user == Fixtures.authUser)
         #expect(h.client.state == .signedIn(Fixtures.authUser))
         #expect(h.storedToken == "session-2")
-        #expect(try h.store.read(CredentialKey.user) != nil)
+        #expect(try h.store.read("user") != nil)
         let body = h.server.requests.first!.json
         #expect(body["otp"] as? String == "123456")
     }
