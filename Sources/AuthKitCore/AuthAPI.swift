@@ -82,6 +82,9 @@ struct AuthAPI: Sendable {
         try await send("GET", path, query: query, body: nil, bearer: bearer, cookies: cookies)
     }
 
+    /// `cookies` is for the passkey challenge only: a call that echoes it also sends `Origin`, which Better Auth
+    /// requires on any POST with a cookie. No other call sends either (an `Origin` that isn't the server's own
+    /// host gets `403 INVALID_ORIGIN`).
     func post(
         _ path: String, json: some Encodable & Sendable = EmptyBody(), bearer: String? = nil,
         cookies: [HTTPCookie] = []
@@ -102,7 +105,8 @@ struct AuthAPI: Sendable {
         var request = URLRequest(url: url(path, query: query))
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue(origin, forHTTPHeaderField: "Origin")
+        // Never use the session's cookie jar: a leftover passkey cookie would make later POSTs fail the CSRF check.
+        request.httpShouldHandleCookies = false
         if let body {
             request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -110,6 +114,7 @@ struct AuthAPI: Sendable {
         if let bearer { request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization") }
         if !cookies.isEmpty {
             for (k, v) in HTTPCookie.requestHeaderFields(with: cookies) { request.setValue(v, forHTTPHeaderField: k) }
+            request.setValue(origin, forHTTPHeaderField: "Origin")
         }
 
         let data: Data

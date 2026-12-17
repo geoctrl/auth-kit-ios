@@ -50,6 +50,38 @@ import Testing
         #expect(h.client.state == .signedIn(Fixtures.authUser))
     }
 
+    @Test func onlyVerifyCarriesOriginAndCookieThenNothingDoes() async throws {
+        let h = Harness()
+        h.server.on(
+            "GET", "/api/auth/passkey/generate-authenticate-options",
+            .json(200, ["challenge": Self.challenge.base64URLEncoded], headers: ["Set-Cookie": Self.cookie]))
+        h.server.on("POST", "/api/auth/passkey/verify-authentication", h.signInResponse())
+        h.server.on("POST", "/api/auth/sign-out", .json(200, ["success": true]))
+
+        try await h.client.signInWithPasskey()
+        await h.client.signOut()
+
+        let options = try #require(h.server.requests("GET", "/api/auth/passkey/generate-authenticate-options").first)
+        #expect(options.header("Origin") == nil)
+        let verify = try #require(h.server.requests("POST", "/api/auth/passkey/verify-authentication").first)
+        #expect(verify.header("Origin") == "https://auth.example.com")
+        let signOut = try #require(h.server.requests("POST", "/api/auth/sign-out").first)
+        #expect(signOut.header("Origin") == nil)
+        #expect(signOut.header("Cookie") == nil)
+        #expect(h.server.requests.allSatisfy { !$0.handlesCookies })
+    }
+
+    @Test func appOverridesOriginValue() async throws {
+        let h = Harness(requestOrigin: "http://localhost:3100")
+        h.server.on(
+            "GET", "/api/auth/passkey/generate-authenticate-options",
+            .json(200, ["challenge": Self.challenge.base64URLEncoded], headers: ["Set-Cookie": Self.cookie]))
+        h.server.on("POST", "/api/auth/passkey/verify-authentication", h.signInResponse())
+        try await h.client.signInWithPasskey()
+        let verify = try #require(h.server.requests("POST", "/api/auth/passkey/verify-authentication").first)
+        #expect(verify.header("Origin") == "http://localhost:3100")
+    }
+
     @Test func configuredRelyingPartyOverridesServer() async throws {
         let h = Harness(rpID: "fullplate.app")
         h.server.on(

@@ -34,6 +34,8 @@ let auth = AuthClient(configuration: AuthConfiguration(
 ))
 ```
 
+AuthKit sends no cookies and no `Origin` header, except on the two passkey `verify-*` calls, which echo the challenge cookie once and send `Origin`. That `Origin` is the `baseURL` origin unless you set `requestOrigin`. Set it when the app reaches the server under another host than its `BETTER_AUTH_URL` (a LAN IP in development, say). It never uses the `URLSession`'s cookie storage, so passing `URLSession.shared` is safe.
+
 Create one `AuthClient` at launch and keep it (it's `@MainActor` and `@Observable`). Then:
 
 ```swift

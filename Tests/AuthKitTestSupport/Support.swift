@@ -10,6 +10,7 @@ public final class MockServer: Sendable {
         public var query: [String: String]
         public var headers: [String: String]
         public var body: Data?
+        public var handlesCookies = true
 
         public func header(_ name: String) -> String? {
             headers.first { $0.key.caseInsensitiveCompare(name) == .orderedSame }?.value
@@ -106,7 +107,8 @@ final class MockURLProtocol: URLProtocol, @unchecked Sendable {
         for item in components?.queryItems ?? [] { query[item.name] = item.value }
         let recorded = MockServer.Request(
             method: request.httpMethod ?? "GET", path: url.path, query: query,
-            headers: request.allHTTPHeaderFields ?? [:], body: Self.body(of: request))
+            headers: request.allHTTPHeaderFields ?? [:], body: Self.body(of: request),
+            handlesCookies: request.httpShouldHandleCookies)
         let response = server.handle(recorded)
         let deliver: @Sendable () -> Void = { [weak self] in
             guard let self else { return }
@@ -243,7 +245,7 @@ public struct Harness {
     public let clock = TestClock()
     public let client: AuthClient
 
-    public init(signedIn: Bool = false, savedUser: Bool = true, rpID: String? = nil) {
+    public init(signedIn: Bool = false, savedUser: Bool = true, rpID: String? = nil, requestOrigin: String? = nil) {
         var initial: [String: Data] = [:]
         if signedIn {
             initial["session-token"] = Data("session-1".utf8)
@@ -251,7 +253,8 @@ public struct Harness {
         }
         store = InMemoryCredentialStore(initial)
         let config = AuthConfiguration(
-            baseURL: Fixtures.baseURL, store: store, urlSession: server.session, passkeyRelyingPartyID: rpID)
+            baseURL: Fixtures.baseURL, store: store, urlSession: server.session, passkeyRelyingPartyID: rpID,
+            requestOrigin: requestOrigin)
         let clock = self.clock
         client = AuthClient(
             configuration: config, apple: apple, passkeys: passkeys, web: web, now: { clock.now })

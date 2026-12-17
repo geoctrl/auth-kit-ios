@@ -13,8 +13,9 @@ import Testing
         let r = try #require(h.server.requests.first)
         #expect(r.json["email"] as? String == "a@b.com")
         #expect(r.json["type"] as? String == "sign-in")
-        #expect(r.header("Origin") == "https://auth.example.com")
+        #expect(r.header("Origin") == nil)
         #expect(r.header("Authorization") == nil)
+        #expect(!r.handlesCookies)
     }
 
     @Test func verifyEmailCodeSignsInAndStoresToken() async throws {

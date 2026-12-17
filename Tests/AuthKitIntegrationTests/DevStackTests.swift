@@ -1,6 +1,7 @@
-import AuthKitCore
 import Foundation
 import Testing
+
+@testable import AuthKitCore
 
 /// Runs against the server's dev stack (`compose.yaml`) when these are set:
 /// `AUTHKIT_INTEGRATION_URL` (auth service, e.g. http://localhost:3130) and
@@ -50,8 +51,8 @@ enum DevStack {
     }
 
     @MainActor
-    static func client(store: InMemoryCredentialStore = InMemoryCredentialStore()) -> AuthClient {
-        AuthClient(configuration: AuthConfiguration(baseURL: authURL!, store: store))
+    static func client(store: InMemoryCredentialStore = InMemoryCredentialStore(), baseURL: URL? = nil) -> AuthClient {
+        AuthClient(configuration: AuthConfiguration(baseURL: baseURL ?? authURL!, store: store))
     }
 }
 
@@ -122,6 +123,73 @@ struct DevStackTests {
 
         try await client.deletePasskey(id: passkey.id)
         #expect(try await client.listPasskeys().isEmpty)
+    }
+
+    /// An app may pass a session with a real cookie jar (`URLSession.shared` uses `HTTPCookieStorage.shared`).
+    /// It must not matter: the challenge cookie is used once and never stored, so sign-out isn't refused with
+    /// 403 MISSING_OR_NULL_ORIGIN.
+    @Test func passkeySignInThenSignOutWithCookieKeepingSession() async throws {
+        let jar = HTTPCookieStorage.shared
+        let host = DevStack.authURL!.host!
+        func clearJar() { for c in jar.cookies ?? [] where c.domain.contains(host) { jar.deleteCookie(c) } }
+        clearJar()
+        defer { clearJar() }
+        let config = URLSessionConfiguration.default
+        config.httpCookieStorage = jar
+        config.httpShouldSetCookies = true
+        let client = AuthClient(
+            configuration: AuthConfiguration(
+                baseURL: DevStack.authURL!, store: InMemoryCredentialStore(),
+                urlSession: URLSession(configuration: config)),
+            apple: SystemAppleSignIn(), passkeys: SoftwarePasskeys(), web: SystemWebAuthentication())
+        let email = DevStack.uniqueEmail()
+        try await client.sendEmailCode(to: email)
+        try await client.verifyEmailCode(email: email, code: try await DevStack.latestCode(for: email))
+        try await client.registerPasskey()
+        await client.signOut()
+
+        try await client.signInWithPasskey()
+        #expect((jar.cookies ?? []).filter { $0.domain.contains(host) }.isEmpty)
+        let bearer = try #require(client.currentSessionToken)
+        await client.signOut()
+
+        // The server ended that session, so sign-out wasn't refused.
+        var check = URLRequest(url: DevStack.authURL!.appendingPathComponent("api/auth/get-session"))
+        check.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        check.httpShouldHandleCookies = false
+        let (data, _) = try await URLSession.shared.data(for: check)
+        #expect(String(decoding: data, as: UTF8.self) == "null")
+    }
+
+    /// The auth URL under the other loopback name (127.0.0.1 vs localhost), so it isn't BETTER_AUTH_URL's host.
+    static func otherHost() -> (url: URL, trustedOrigin: String) {
+        var components = URLComponents(url: DevStack.authURL!, resolvingAgainstBaseURL: false)!
+        let trusted = "\(components.scheme!)://\(components.host!)\(components.port.map { ":\($0)" } ?? "")"
+        components.host = components.host == "localhost" ? "127.0.0.1" : "localhost"
+        return (components.url!, trusted)
+    }
+
+    /// Plain calls under another host work because they carry no Origin (one would get 403 INVALID_ORIGIN).
+    @Test func otherHostPlainCallsSendNoOrigin() async throws {
+        let client = DevStack.client(baseURL: Self.otherHost().url)
+        let email = DevStack.uniqueEmail()
+        try await client.sendEmailCode(to: email)
+        try await client.verifyEmailCode(email: email, code: try await DevStack.latestCode(for: email))
+        #expect(try await client.deleteAccount() == .deleted)
+    }
+
+    /// Passkey verify under another host works with the app's Origin override.
+    @Test func otherHostPasskeyWithOriginOverride() async throws {
+        let (url, trusted) = Self.otherHost()
+        let client = AuthClient(
+            configuration: AuthConfiguration(baseURL: url, store: InMemoryCredentialStore(), requestOrigin: trusted),
+            apple: SystemAppleSignIn(), passkeys: SoftwarePasskeys(), web: SystemWebAuthentication())
+        let email = DevStack.uniqueEmail()
+        try await client.sendEmailCode(to: email)
+        let user = try await client.verifyEmailCode(email: email, code: try await DevStack.latestCode(for: email))
+        try await client.registerPasskey()
+        await client.signOut()
+        #expect(try await client.signInWithPasskey().id == user.id)
     }
 
     @Test func wrongCodeIsRejected() async throws {
