@@ -50,7 +50,11 @@ final class SoftwarePasskeys: PasskeyPresenting {
         let clientData = Self.clientData(type: "webauthn.get", challenge: r.challenge, rpID: r.relyingPartyID)
         var authData = Self.rpHash(r.relyingPartyID)
         authData.append(0x05)  // UP | UV
-        authData.append(contentsOf: withUnsafeBytes(of: counter.bigEndian, Array.init))
+        let counterBytes: [UInt8] = [
+            UInt8(truncatingIfNeeded: counter >> 24), UInt8(truncatingIfNeeded: counter >> 16),
+            UInt8(truncatingIfNeeded: counter >> 8), UInt8(truncatingIfNeeded: counter),
+        ]
+        authData.append(contentsOf: counterBytes)
         let signature = try credential.key.signature(for: authData + Data(SHA256.hash(data: clientData)))
         return PasskeyAssertionResult(
             credentialID: id, clientDataJSON: clientData, authenticatorData: authData,
@@ -81,7 +85,12 @@ indirect enum CBOR {
         case .bytes(let d): return Self.head(2, UInt64(d.count)) + d
         case .text(let s): return Self.head(3, UInt64(s.utf8.count)) + Data(s.utf8)
         case .map(let pairs):
-            return pairs.reduce(Self.head(5, UInt64(pairs.count))) { $0 + $1.0.encoded + $1.1.encoded }
+            var data: Data = Self.head(5, UInt64(pairs.count))
+            for (key, value) in pairs {
+                data.append(key.encoded)
+                data.append(value.encoded)
+            }
+            return data
         }
     }
 
@@ -92,7 +101,12 @@ indirect enum CBOR {
         case 24..<256: return Data([m | 24, UInt8(value)])
         case 256..<65536: return Data([m | 25, UInt8(value >> 8), UInt8(value & 0xff)])
         default:
-            return Data([m | 26]) + withUnsafeBytes(of: UInt32(value).bigEndian, Data.init)
+            let v = UInt32(truncatingIfNeeded: value)
+            let bytes: [UInt8] = [
+                m | 26, UInt8(truncatingIfNeeded: v >> 24), UInt8(truncatingIfNeeded: v >> 16),
+                UInt8(truncatingIfNeeded: v >> 8), UInt8(truncatingIfNeeded: v),
+            ]
+            return Data(bytes)
         }
     }
 }
