@@ -76,6 +76,37 @@ struct LinkIntentResponse: Decodable, Sendable {
     var expiresIn: Int?
 }
 
+struct EmailBody: Encodable, Sendable {
+    var email: String
+}
+
+struct SignUpBody: Encodable, Sendable {
+    var email: String
+    var password: String
+    var name: String
+}
+
+struct PasswordSignInBody: Encodable, Sendable {
+    var email: String
+    var password: String
+}
+
+struct MagicLinkBody: Encodable, Sendable {
+    var email: String
+    var name: String?
+}
+
+struct ResetPasswordBody: Encodable, Sendable {
+    var token: String
+    var newPassword: String
+}
+
+struct ChangePasswordBody: Encodable, Sendable {
+    var currentPassword: String
+    var newPassword: String
+    var revokeOtherSessions: Bool
+}
+
 struct CodeBody: Encodable, Sendable {
     var code: String
 }

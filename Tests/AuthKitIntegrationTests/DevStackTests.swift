@@ -40,6 +40,36 @@ enum DevStack {
         throw AuthError.invalidResponse("No sign-in code for \(email)")
     }
 
+    /// Email-link pages the stack was started with (scripts/integration.sh).
+    static let emailLinks = EmailLinkURLs(
+        magicLink: URL(string: env["MAGIC_LINK_URL"] ?? "https://localhost/auth/magic-link"),
+        resetPassword: URL(string: env["RESET_PASSWORD_URL"] ?? "https://localhost/auth/reset-password"),
+        verifyEmail: URL(string: env["VERIFY_EMAIL_URL"] ?? "https://localhost/auth/verify-email"))
+
+    /// The `url` of the newest email of `type` fake-backend received for `email`, once at least `count` arrived.
+    static func latestLink(_ type: String, for email: String, count: Int = 1) async throws -> URL {
+        struct Emails: Decodable {
+            struct Email: Decodable {
+                var type: String
+                var data: [String: JSONValue]
+            }
+            var emails: [Email]
+        }
+        var components = URLComponents(
+            url: backendURL!.appendingPathComponent("test/emails"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "to", value: email)]
+        for _ in 0..<20 {
+            let (data, _) = try await URLSession.shared.data(from: components.url!)
+            let emails = try JSONDecoder().decode(Emails.self, from: data).emails
+            let matching = emails.filter { $0.type == type }
+            if matching.count >= count, let link = matching.first?.data["url"]?.stringValue.flatMap(URL.init(string:)) {
+                return link
+            }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        throw AuthError.invalidResponse("No \(type) email for \(email)")
+    }
+
     static func setGate(deny: Bool, message: String? = nil) async throws {
         var request = URLRequest(url: backendURL!.appendingPathComponent("test/deny"))
         request.httpMethod = "POST"
@@ -52,7 +82,7 @@ enum DevStack {
 
     @MainActor
     static func client(store: InMemoryCredentialStore = InMemoryCredentialStore(), baseURL: URL? = nil) -> AuthClient {
-        AuthClient(configuration: AuthConfiguration(baseURL: baseURL ?? authURL!, store: store))
+        AuthClient(configuration: AuthConfiguration(baseURL: baseURL ?? authURL!, store: store, emailLinks: emailLinks))
     }
 }
 
@@ -190,6 +220,142 @@ struct DevStackTests {
         try await client.registerPasskey()
         await client.signOut()
         #expect(try await client.signInWithPasskey().id == user.id)
+    }
+
+    // MARK: Sign-in methods (server 0.1.4+)
+
+    @Test func configListsWhatTheStackTurnedOn() async throws {
+        let config = try await DevStack.client().fetchConfig()
+        // The dev stack turns every method on; the script turns Google on with placeholder values; Apple has no keys.
+        #expect(config.methods == [.emailPassword, .emailOTP, .magicLink, .passkey, .google])
+        #expect(AuthKitVersion.supports(serverVersion: config.version))
+    }
+
+    @Test func passwordSignUpVerifyAndSignIn() async throws {
+        let client = DevStack.client()
+        let email = DevStack.uniqueEmail()
+        let password = "correct-horse-\(UUID().uuidString.prefix(6))"
+
+        #expect(try await client.signUp(email: email, password: password, name: "Ada") == .verificationEmailSent)
+        #expect(client.state == .signedOut)
+        await #expect(throws: AuthError.emailNotVerified) { try await client.signIn(email: email, password: password) }
+
+        _ = try await DevStack.latestLink("verify-email", for: email)
+        try await client.resendVerificationEmail(to: email)
+        let link = try await DevStack.latestLink("verify-email", for: email, count: 2)
+        #expect(DevStack.emailLinks.verifyEmail.map { EmailLinkURLs.samePage($0, link) } == true)
+        #expect(try await client.handle(url: link) == .emailVerified)
+        #expect(client.state == .signedOut)
+
+        let user = try await client.signIn(email: email, password: password)
+        #expect(user.email == email && user.emailVerified && user.name == "Ada")
+        #expect(try await client.backendToken().subject == user.id)
+
+        do {
+            try await client.signIn(email: email, password: "wrong-password")
+            Issue.record("wrong password accepted")
+        } catch AuthError.server(401, let code, _) {
+            #expect(code == "INVALID_EMAIL_OR_PASSWORD")
+        }
+        #expect(client.state == .signedIn(user))
+
+        // Signing up again with the same email looks the same and signs nothing in.
+        #expect(
+            try await DevStack.client().signUp(email: email, password: "other-password", name: "X")
+                == .verificationEmailSent)
+    }
+
+    func verifiedPasswordUser() async throws -> (email: String, password: String) {
+        let email = DevStack.uniqueEmail()
+        let password = "pw-\(UUID().uuidString)"
+        let client = DevStack.client()
+        _ = try await client.signUp(email: email, password: password, name: "Pat")
+        _ = try await client.handle(url: try await DevStack.latestLink("verify-email", for: email))
+        return (email, password)
+    }
+
+    @Test func changePasswordKeepsThisDeviceAndEndsOthers() async throws {
+        let (email, password) = try await verifiedPasswordUser()
+        let phone = DevStack.client()
+        let tablet = DevStack.client()
+        try await phone.signIn(email: email, password: password)
+        try await tablet.signIn(email: email, password: password)
+        let oldToken = phone.currentSessionToken
+
+        try await phone.changePassword(current: password, new: "new-\(password)")
+        #expect(phone.currentSessionToken != oldToken)
+        #expect(try await phone.backendToken().email == email)
+        await phone.restore()
+        #expect(phone.state.user?.email == email)
+
+        await tablet.restore()
+        #expect(tablet.state == .signedOut)
+
+        do {
+            try await phone.changePassword(current: "not-it", new: "whatever-123")
+            Issue.record("wrong current password accepted")
+        } catch AuthError.server(400, let code, _) {
+            #expect(code == "INVALID_PASSWORD")
+        }
+        try await DevStack.client().signIn(email: email, password: "new-\(password)")
+    }
+
+    @Test func forgotPasswordResetEndsSessions() async throws {
+        let (email, password) = try await verifiedPasswordUser()
+        let client = DevStack.client()
+        try await client.signIn(email: email, password: password)
+
+        try await DevStack.client().requestPasswordReset(email: email)
+        try await DevStack.client().requestPasswordReset(email: DevStack.uniqueEmail())  // unknown: same answer
+        let link = try await DevStack.latestLink("reset-password", for: email)
+        guard case .resetPassword(let token)? = try await DevStack.client().handle(url: link) else {
+            Issue.record("not a reset link: \(link)")
+            return
+        }
+        try await DevStack.client().resetPassword(token: token, newPassword: "reset-\(password)")
+        await #expect(throws: AuthError.self) {
+            try await DevStack.client().resetPassword(token: token, newPassword: "again-\(password)")
+        }
+
+        await client.restore()
+        #expect(client.state == .signedOut)
+        await #expect(throws: AuthError.self) { try await client.signIn(email: email, password: password) }
+        try await client.signIn(email: email, password: "reset-\(password)")
+    }
+
+    @Test func magicLinkSignsInOnce() async throws {
+        let client = DevStack.client()
+        let email = DevStack.uniqueEmail()
+        try await client.sendMagicLink(to: email, name: "Mo")
+        let link = try await DevStack.latestLink("magic-link", for: email)
+        guard case .signedIn(let user)? = try await client.handle(url: link) else {
+            Issue.record("magic link didn't sign in")
+            return
+        }
+        #expect(user.email == email && user.emailVerified)
+        #expect(try await client.backendToken().subject == user.id)
+
+        do {
+            _ = try await DevStack.client().handle(url: link)
+            Issue.record("magic link worked twice")
+        } catch AuthError.server(400, let code, _) {
+            #expect(code == "INVALID_TOKEN")
+        }
+    }
+
+    @Test func magicLinkAsksTheGate() async throws {
+        try await DevStack.setGate(deny: true, message: "Invite only for now.")
+        defer { Task { try? await DevStack.setGate(deny: false) } }
+        let client = DevStack.client()
+        let email = DevStack.uniqueEmail()
+        try await client.sendMagicLink(to: email)
+        do {
+            _ = try await client.handle(url: try await DevStack.latestLink("magic-link", for: email))
+            Issue.record("gate let a magic-link user in")
+        } catch AuthError.signUpNotAllowed(let message) {
+            #expect(message == "Invite only for now.")
+        }
+        try await DevStack.setGate(deny: false)
     }
 
     // MARK: Linking through a redirect provider (server 0.1.3+)

@@ -44,6 +44,16 @@ enum Endpoint {
     static let passkeyList = "/api/auth/passkey/list-user-passkeys"
     static let passkeyDelete = "/api/auth/passkey/delete-passkey"
     static let getSession = "/api/auth/get-session"
+    static let config = "/api/auth-kit/config"
+    static let signUpEmail = "/api/auth/sign-up/email"
+    static let signInEmail = "/api/auth/sign-in/email"
+    static let sendVerificationEmail = "/api/auth/send-verification-email"
+    static let verifyEmail = "/api/auth/verify-email"
+    static let requestPasswordReset = "/api/auth/request-password-reset"
+    static let resetPassword = "/api/auth/reset-password"
+    static let changePassword = "/api/auth/change-password"
+    static let sendMagicLink = "/api/auth/sign-in/magic-link"
+    static let verifyMagicLink = "/api/auth/magic-link/verify"
     static let token = "/api/auth/token"
     static let signOut = "/api/auth/sign-out"
     static let listAccounts = "/api/auth/list-accounts"
@@ -133,14 +143,18 @@ struct AuthAPI: Sendable {
         guard let http = response as? HTTPURLResponse else { throw AuthError.invalidResponse("Not HTTP") }
         guard (200..<300).contains(http.statusCode) else {
             throw Self.error(
-                status: http.statusCode, data: data, retryAfter: http.value(forHTTPHeaderField: "Retry-After"))
+                status: http.statusCode, data: data, retryAfter: http.value(forHTTPHeaderField: "Retry-After"),
+                sentSession: bearer != nil)
         }
         return APIResponse(data: data, http: http)
     }
 
-    static func error(status: Int, data: Data, retryAfter: String? = nil) -> AuthError {
+    /// A 401 means "session rejected" only when the call sent one; otherwise it's a plain error such as
+    /// `INVALID_EMAIL_OR_PASSWORD` or `TOKEN_EXPIRED`.
+    static func error(status: Int, data: Data, retryAfter: String? = nil, sentSession: Bool = true) -> AuthError {
         let body = try? JSONDecoder().decode(BetterAuthError.self, from: data)
-        if status == 401 { return .unauthorized }
+        if status == 401, sentSession { return .unauthorized }
+        if status == 403, body?.code == "EMAIL_NOT_VERIFIED" { return .emailNotVerified }
         if status == 429 { return .rateLimited(retryAfter: retryAfter.flatMap { TimeInterval($0) }) }
         if status == 403, body?.code == "SIGN_UP_NOT_ALLOWED" { return .signUpNotAllowed(message: body?.message) }
         return .server(status: status, code: body?.code, message: body?.message)

@@ -148,6 +148,108 @@ public final class AuthClient {
         return try await completeSignIn(try await api.post(Endpoint.signInEmailCode, json: body))
     }
 
+    // MARK: Server config
+
+    /// The sign-in methods the server has on (`GET /api/auth-kit/config`). Show only these.
+    public func fetchConfig() async throws -> ServerConfig {
+        try await api.get(Endpoint.config).decode(ServerConfig.self)
+    }
+
+    // MARK: Email and password
+
+    /// Creates a password account. On servers that require verification (the default) nothing signs in: the person
+    /// gets a verification email, and a taken email gets the same answer.
+    public func signUp(email: String, password: String, name: String) async throws -> SignUpResult {
+        let body = SignUpBody(
+            email: normalized(email), password: password, name: name.trimmingCharacters(in: .whitespacesAndNewlines))
+        let response = try await api.post(Endpoint.signUpEmail, json: body)
+        let decoded = try response.decode(SignInResponse.self)
+        guard response.sessionTokenHeader != nil || decoded.token != nil else { return .verificationEmailSent }
+        return .signedIn(try await completeSignIn(response))
+    }
+
+    /// Signs in with email and password. Throws ``AuthError/emailNotVerified`` until the email is verified
+    /// (offer ``resendVerificationEmail(to:)``), and `server(401, "INVALID_EMAIL_OR_PASSWORD")` for a wrong pair.
+    @discardableResult
+    public func signIn(email: String, password: String) async throws -> AuthUser {
+        try await completeSignIn(
+            try await api.post(
+                Endpoint.signInEmail, json: PasswordSignInBody(email: normalized(email), password: password)))
+    }
+
+    public func resendVerificationEmail(to email: String) async throws {
+        _ = try await api.post(Endpoint.sendVerificationEmail, json: EmailBody(email: normalized(email)))
+    }
+
+    /// Verifies an email from the token in a verification link. Doesn't sign in; refreshes the user if signed in.
+    public func verifyEmail(token: String) async throws {
+        _ = try await api.get(Endpoint.verifyEmail, query: [URLQueryItem(name: "token", value: token)])
+        if currentSessionToken != nil { _ = try? await refreshUser() }
+    }
+
+    /// Emails a reset link if the account exists. Always succeeds, so it doesn't reveal who has an account.
+    public func requestPasswordReset(email: String) async throws {
+        _ = try await api.post(Endpoint.requestPasswordReset, json: EmailBody(email: normalized(email)))
+    }
+
+    /// Sets a new password from a reset link's token. The server ends every session the person has, so this
+    /// client signs out too; sign in with the new password.
+    public func resetPassword(token: String, newPassword: String) async throws {
+        _ = try await api.post(Endpoint.resetPassword, json: ResetPasswordBody(token: token, newPassword: newPassword))
+        if currentSessionToken != nil { clearLocalSession() }
+    }
+
+    /// Changes the signed-in person's password. With `revokeOtherSessions` the server ends every other session
+    /// and issues this device a new session token, which is stored. A wrong current password is
+    /// `server(400, "INVALID_PASSWORD")`.
+    public func changePassword(current: String, new: String, revokeOtherSessions: Bool = true) async throws {
+        let bearer = try requireSessionToken()
+        let body = ChangePasswordBody(
+            currentPassword: current, newPassword: new, revokeOtherSessions: revokeOtherSessions)
+        let response = try await authed { try await self.api.post(Endpoint.changePassword, json: body, bearer: bearer) }
+        let decoded = try? response.decode(SignInResponse.self)
+        if let token = response.sessionTokenHeader ?? decoded?.token, token != bearer, currentSessionToken == bearer {
+            sessionToken.withLock { $0 = token }
+            await tokens.clear()
+            try? store.write(Data(token.utf8), for: CredentialKey.sessionToken)
+        }
+        if let user = decoded?.user {
+            saveUser(user)
+            setState(.signedIn(user))
+        }
+    }
+
+    // MARK: Magic link
+
+    /// Emails a sign-in link (to the server's `MAGIC_LINK_URL`). `name` is used if this creates the account.
+    public func sendMagicLink(to email: String, name: String? = nil) async throws {
+        _ = try await api.post(Endpoint.sendMagicLink, json: MagicLinkBody(email: normalized(email), name: name))
+    }
+
+    /// Signs in with the token from a magic link.
+    @discardableResult
+    public func verifyMagicLink(token: String) async throws -> AuthUser {
+        try await completeSignIn(
+            try await api.get(Endpoint.verifyMagicLink, query: [URLQueryItem(name: "token", value: token)]))
+    }
+
+    // MARK: Email links
+
+    /// Handles a URL the app was opened with (universal link or `onOpenURL`). Returns nil when it isn't one of
+    /// ``AuthConfiguration/emailLinks``. Magic links sign in, verification links verify, reset links return their
+    /// token for a new-password screen.
+    public func handle(url: URL) async throws -> EmailLinkResult? {
+        guard let (kind, token) = configuration.emailLinks.match(url) else { return nil }
+        guard let token else { throw AuthError.invalidResponse("Link has no token") }
+        switch kind {
+        case .magicLink: return .signedIn(try await verifyMagicLink(token: token))
+        case .verifyEmail:
+            try await verifyEmail(token: token)
+            return .emailVerified
+        case .resetPassword: return .resetPassword(token: token)
+        }
+    }
+
     // MARK: Social ID tokens
 
     /// Signs in with an ID token from a native provider SDK (`POST /sign-in/social`).

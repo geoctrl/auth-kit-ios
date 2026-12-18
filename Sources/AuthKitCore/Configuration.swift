@@ -16,6 +16,9 @@ public struct AuthConfiguration: Sendable {
     /// ``baseURL`` origin. Set it to the server's `BETTER_AUTH_URL` origin (or a `TRUSTED_ORIGINS` entry) when the
     /// app reaches the server under another host, e.g. a LAN IP in development.
     public var requestOrigin: String?
+    /// The app pages the server's emails link to (`MAGIC_LINK_URL`, `RESET_PASSWORD_URL`, `VERIFY_EMAIL_URL`).
+    /// Make them universal links; ``AuthClient/handle(url:)`` recognises them.
+    public var emailLinks: EmailLinkURLs
 
     public init(
         baseURL: URL,
@@ -23,7 +26,8 @@ public struct AuthConfiguration: Sendable {
         urlSession: URLSession = .authKitDefault,
         passkeyRelyingPartyID: String? = nil,
         tokenRefreshLeeway: TimeInterval = 60,
-        requestOrigin: String? = nil
+        requestOrigin: String? = nil,
+        emailLinks: EmailLinkURLs = .init()
     ) {
         self.baseURL = baseURL
         self.store = store
@@ -31,6 +35,7 @@ public struct AuthConfiguration: Sendable {
         self.passkeyRelyingPartyID = passkeyRelyingPartyID
         self.tokenRefreshLeeway = tokenRefreshLeeway
         self.requestOrigin = requestOrigin
+        self.emailLinks = emailLinks
     }
 
     /// ``requestOrigin``, else `scheme://host[:port]` of ``baseURL`` (Better Auth trusts its own origin).

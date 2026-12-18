@@ -251,7 +251,10 @@ public struct Harness {
     public let clock = TestClock()
     public let client: AuthClient
 
-    public init(signedIn: Bool = false, savedUser: Bool = true, rpID: String? = nil, requestOrigin: String? = nil) {
+    public init(
+        signedIn: Bool = false, savedUser: Bool = true, rpID: String? = nil, requestOrigin: String? = nil,
+        emailLinks: EmailLinkURLs = .init()
+    ) {
         var initial: [String: Data] = [:]
         if signedIn {
             initial["session-token"] = Data("session-1".utf8)
@@ -260,7 +263,7 @@ public struct Harness {
         store = InMemoryCredentialStore(initial)
         let config = AuthConfiguration(
             baseURL: Fixtures.baseURL, store: store, urlSession: server.session, passkeyRelyingPartyID: rpID,
-            requestOrigin: requestOrigin)
+            requestOrigin: requestOrigin, emailLinks: emailLinks)
         let clock = self.clock
         client = AuthClient(
             configuration: config, apple: apple, passkeys: passkeys, web: web, now: { clock.now })

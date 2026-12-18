@@ -170,9 +170,9 @@ import os
 
 @Suite struct VersionTests {
     @Test func supportedServerRange() {
-        #expect(AuthKitVersion.current == "0.1.2")
-        #expect(!AuthKitVersion.supports(serverVersion: "0.1.2"))
-        #expect(AuthKitVersion.supports(serverVersion: "0.1.3"))
+        #expect(AuthKitVersion.current == "0.2.0")
+        #expect(!AuthKitVersion.supports(serverVersion: "0.1.3"))
+        #expect(AuthKitVersion.supports(serverVersion: "0.1.4"))
         #expect(AuthKitVersion.supports(serverVersion: "0.1.12"))
         #expect(!AuthKitVersion.supports(serverVersion: "0.2.0"))
         #expect(!AuthKitVersion.supports(serverVersion: "1.1.0"))
