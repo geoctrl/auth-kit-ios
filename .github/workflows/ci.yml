@@ -45,9 +45,9 @@ jobs:
           xcodebuild build -project Examples/PasskeySpike/PasskeySpike.xcodeproj -scheme PasskeySpike \
             -destination "$SIMULATOR" CODE_SIGNING_ALLOWED=NO | tail -n 20
 
-  # Integration tests need the auth-kit-server image and Docker. GitHub's macOS runners have no Docker, and
-  # the image isn't published yet, so this job only runs where a runner provides both (self-hosted, label
-  # `docker`). Locally: scripts/integration.sh
+  # Integration tests need Docker and the ghcr.io/geoctrl/auth-kit-server image. GitHub's macOS runners have no
+  # Docker, so this job runs only on a self-hosted runner (label `docker`) when the repo variable
+  # AUTHKIT_INTEGRATION is 'true'. Locally: scripts/integration.sh
   integration:
     if: ${{ vars.AUTHKIT_INTEGRATION == 'true' }}
     runs-on: [self-hosted, macOS, docker]
@@ -56,10 +56,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          repository: ${{ vars.AUTHKIT_SERVER_REPO }}
+          repository: geoctrl/auth-kit-server
           path: server
       - name: Integration tests against auth-kit-server 0.1.4
         env:
           SERVER_DIR: ${{ github.workspace }}/server
-          AUTH_KIT_IMAGE: ${{ vars.AUTH_KIT_IMAGE || 'auth-kit-server:0.1.4' }}
+          AUTH_KIT_IMAGE: ${{ vars.AUTH_KIT_IMAGE || 'ghcr.io/geoctrl/auth-kit-server:0.1.4' }}
         run: scripts/integration.sh

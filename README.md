@@ -10,14 +10,14 @@ Native sign-in for apps that run an auth-kit server (Better Auth). Email and pas
 
 iOS 17+ (macOS 14+ also builds). Swift 6, strict concurrency.
 
-**Supported server versions: `>=0.1.4 <0.2.0`** (`AuthKitVersion.supportedServer`). Tests pin `auth-kit-server:0.1.4`.
+**Supported server versions: `>=0.1.4 <0.2.0`** (`AuthKitVersion.supportedServer`). Tests pin `ghcr.io/geoctrl/auth-kit-server:0.1.4`. The server API is described in the [client contract](https://github.com/geoctrl/auth-kit-server/blob/main/docs/contract.md).
 
 ## Install
 
-Swift Package Manager, from a plain tag:
+Swift Package Manager, from a plain tag. The repo is public; no token needed:
 
 ```swift
-.package(url: "https://github.com/<owner>/auth-kit-ios-client", from: "0.2.0")
+.package(url: "https://github.com/geoctrl/auth-kit-ios", from: "0.2.0")
 ```
 
 Then add `AuthKitCore`, plus `AuthKitUI` and/or `AuthKitGoogle` if you want them. While changing the app and this package together, add the local checkout in Xcode instead (File → Add Package Dependencies → Add Local…), and switch back to a tag before shipping.
@@ -198,7 +198,7 @@ swift build -Xswiftc -warnings-as-errors
 swift test                                    # unit tests, URLProtocol-mocked
 swift format lint -r --strict Sources Tests Package.swift
 xcodebuild test -scheme AuthKit-Package -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
-scripts/integration.sh                        # against auth-kit-server:0.1.4 via ../server/compose.yaml
+scripts/integration.sh                        # against ghcr.io/geoctrl/auth-kit-server:0.1.4
 scripts/integration.sh simulator              # same, on the simulator
 ```
 
@@ -206,8 +206,26 @@ The integration tests read emails from the server's fake-backend and cover email
 
 The Keychain test skips in hostless simulator test runs (no Keychain entitlement there); the passkey spike app covers the Keychain on a device.
 
-CI (`.github/workflows/ci.yml`): lint, build with warnings as errors, unit tests on macOS and the simulator, and a build of the spike app.
+CI (`.github/workflows/ci.yml`): lint, build with warnings as errors, unit tests on macOS and the simulator, and a build of the spike app. GitHub's macOS runners have no Docker, so the integration job runs only on a self-hosted runner labelled `docker`, when the repo variable `AUTHKIT_INTEGRATION` is `true`. CI never publishes anything; releases are plain git tags.
 
 ## Passkey spike (`Examples/PasskeySpike`)
 
-A small app for a real iPhone: set the server URL, sign in with an email code, register a passkey, sign out, sign in with the passkey, and show the JWT claims. Errors are shown raw. Steps to run it are in `~/.docs/auth-kit/needs-tony.md` under *ios-client*. In short: set your team in `Examples/PasskeySpike/Config.xcconfig`, serve the AASA on `fullplate.app`, start the stack with `compose.spike.yaml`, and run on the phone.
+A small app for a real iPhone: set the server URL, sign in with an email code, register a passkey, sign out, sign in with the passkey, and show the JWT claims. Errors are shown raw. It's set up for rpID `fullplate.app`; for your own domain, change `SPIKE_RP_ID`, `SPIKE_BUNDLE_ID` and `DEVELOPMENT_TEAM` in `Examples/PasskeySpike/Config.xcconfig` and the rpID in `compose.spike.yaml`.
+
+1. **Serve the AASA on the rpID domain itself.** `https://<rpID>/.well-known/apple-app-site-association` must answer 200 with `Content-Type: application/json` and no redirect (Apple doesn't follow redirects):
+   ```json
+   { "webcredentials": { "apps": ["<TEAMID>.<bundle id>"] } }
+   ```
+2. **Register the bundle id** with the Associated Domains capability in your Apple developer account.
+3. **Start the server on your Mac** with that rpID (phone and Mac on the same Wi-Fi), from `Examples/PasskeySpike`:
+   ```sh
+   MAC_IP=$(ipconfig getifaddr en0) AUTH_PORT=3130 BACKEND_PORT=3230 PG_PORT=5437 \
+     docker compose -f <server checkout>/compose.yaml -f compose.spike.yaml -p authkit-spike up -d --wait
+   ```
+4. **Run the app** on the phone from `PasskeySpike.xcodeproj`. If Apple's CDN hasn't picked up the AASA yet, turn on Settings → Developer → *Associated Domains Development* and temporarily use `webcredentials:<rpID>?mode=developer` in the entitlements.
+5. **In the app:** Auth URL `http://<MAC_IP>:3130`, RP ID, Connect; send a code to any email and read it with `curl -s "http://localhost:3230/test/emails?to=<email>"`; verify; register a passkey; sign out; sign in with it; get a JWT (`sub` matches the user). "Not associated with domain" means the AASA isn't being served or picked up.
+6. Clean up: `docker compose -p authkit-spike down -v`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

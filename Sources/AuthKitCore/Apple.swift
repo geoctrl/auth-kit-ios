@@ -3,7 +3,8 @@ import CryptoKit
 import Foundation
 
 /// A one-off nonce for Sign in with Apple. `hashed` goes in the Apple request and, unchanged, to the auth
-/// service, which accepts a token nonce equal to it (contract.md, "Native client notes").
+/// service, which accepts a token nonce equal to it (see "Native client notes" in the
+/// client contract, https://github.com/geoctrl/auth-kit-server/blob/main/docs/contract.md).
 public struct AppleNonce: Sendable, Equatable {
     public let raw: String
     public var hashed: String { Self.sha256Hex(raw) }
