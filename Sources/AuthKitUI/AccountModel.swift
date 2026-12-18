@@ -13,15 +13,39 @@ public final class AccountModel {
     public private(set) var errorMessage: String?
     public private(set) var infoMessage: String?
 
+    /// What the server has on; nil until loaded (or if it couldn't be fetched).
+    public private(set) var serverMethods: [SignInMethod]?
+
     @ObservationIgnored public let client: AuthClient
     @ObservationIgnored public let strings: AuthUIStrings
+    @ObservationIgnored public let methods: AuthUIMethods
 
-    public init(client: AuthClient, strings: AuthUIStrings = .init()) {
+    public init(client: AuthClient, strings: AuthUIStrings = .init(), methods: AuthUIMethods = .init()) {
         self.client = client
         self.strings = strings
+        self.methods = methods
+    }
+
+    /// Whether to offer `method`: the app allows it and the server has it on.
+    public func offers(_ method: SignInMethod) -> Bool {
+        methods.allows(method) && (serverMethods?.contains(method) ?? true)
     }
 
     public var user: AuthUser? { client.currentUser }
+
+    /// The person has a password (a `credential` account) and can change it.
+    public var hasPassword: Bool { isLinked("credential") }
+
+    /// Changes the password and signs out other devices; this one gets a new session.
+    public func changePassword(current: String, new: String) async -> Bool {
+        var changed = false
+        await run {
+            try await self.client.changePassword(current: current, new: new, revokeOtherSessions: true)
+            self.infoMessage = self.strings.passwordChanged
+            changed = true
+        }
+        return changed
+    }
 
     public func isLinked(_ providerID: String) -> Bool {
         accounts.contains { $0.providerId == providerID }
@@ -29,9 +53,10 @@ public final class AccountModel {
 
     public func load() async {
         await run {
-            async let accounts = self.client.listAccounts()
-            async let passkeys = self.client.listPasskeys()
-            (self.accounts, self.passkeys) = try await (accounts, passkeys)
+            if let config = try? await self.client.fetchConfig() { self.serverMethods = config.methods }
+            self.accounts = try await self.client.listAccounts()
+            // Passkeys may be off on this server (their endpoints 404); then there's nothing to list.
+            self.passkeys = self.offers(.passkey) ? (try? await self.client.listPasskeys()) ?? [] : []
             self.isLoaded = true
         }
     }
@@ -99,6 +124,7 @@ public final class AccountModel {
         guard !isBusy else { return }
         isBusy = true
         errorMessage = nil
+        infoMessage = nil
         defer { isBusy = false }
         do {
             try await action()

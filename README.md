@@ -1,6 +1,6 @@
 # AuthKit (iOS)
 
-Native sign-in for apps that run an auth-kit server (Better Auth). Email codes, Sign in with Apple, Google, passkeys, and browser sign-in for anything else. Session token in the Keychain, short-lived JWTs for your backend.
+Native sign-in for apps that run an auth-kit server (Better Auth). Email and password, magic links, email codes, Sign in with Apple, Google, passkeys, and browser sign-in for anything else. Each app turns on the methods it wants on the server; the client asks which are on. Session token in the Keychain, short-lived JWTs for your backend.
 
 | Product | What | Dependencies |
 |---|---|---|
@@ -10,14 +10,14 @@ Native sign-in for apps that run an auth-kit server (Better Auth). Email codes, 
 
 iOS 17+ (macOS 14+ also builds). Swift 6, strict concurrency.
 
-**Supported server versions: `>=0.1.3 <0.2.0`** (`AuthKitVersion.supportedServer`). Tests pin `auth-kit-server:0.1.3`.
+**Supported server versions: `>=0.1.4 <0.2.0`** (`AuthKitVersion.supportedServer`). Tests pin `auth-kit-server:0.1.4`.
 
 ## Install
 
 Swift Package Manager, from a plain tag:
 
 ```swift
-.package(url: "https://github.com/<owner>/auth-kit-ios-client", from: "0.1.2")
+.package(url: "https://github.com/<owner>/auth-kit-ios-client", from: "0.2.0")
 ```
 
 Then add `AuthKitCore`, plus `AuthKitUI` and/or `AuthKitGoogle` if you want them. While changing the app and this package together, add the local checkout in Xcode instead (File → Add Package Dependencies → Add Local…), and switch back to a tag before shipping.
@@ -30,7 +30,11 @@ import AuthKitCore
 let auth = AuthClient(configuration: AuthConfiguration(
     baseURL: URL(string: "https://auth.fullplate.app")!,         // the auth service (AUTH_URL)
     store: KeychainCredentialStore(service: "app.fullplate.auth"), // optional; accessGroup for app extensions
-    passkeyRelyingPartyID: "fullplate.app"                         // optional; defaults to the server's rpID
+    passkeyRelyingPartyID: "fullplate.app",                        // optional; defaults to the server's rpID
+    emailLinks: EmailLinkURLs(                                     // the server's MAGIC_LINK_URL, RESET_PASSWORD_URL,
+        magicLink: URL(string: "https://my.fullplate.app/auth/magic-link"),          // VERIFY_EMAIL_URL
+        resetPassword: URL(string: "https://my.fullplate.app/auth/reset-password"),
+        verifyEmail: URL(string: "https://my.fullplate.app/auth/verify-email"))
 ))
 ```
 
@@ -49,6 +53,7 @@ await auth.restore()   // confirms a saved session; offline, the saved user stay
 | Apple | *Sign in with Apple* capability | `APPLE_BUNDLE_IDS` includes your bundle id |
 | Google | URL type = your reversed iOS client id; call `GoogleIDTokenProvider.handle(url)` in `onOpenURL` | `GOOGLE_CLIENT_IDS` includes the iOS client id |
 | Passkeys | Associated Domains: `webcredentials:<rpID>`; serve the AASA file on `https://<rpID>` (no redirects) | `PASSKEY_RP_ID=<rpID>`, `PASSKEY_ORIGINS` includes `https://<rpID>` |
+| Email links (magic link, reset, verify) | Associated Domains `applinks:<host>` for the pages; pass opened URLs to `auth.handle(url:)` | `MAGIC_LINK_URL`, `RESET_PASSWORD_URL`, `VERIFY_EMAIL_URL` = those pages (https) |
 | Browser sign-in and linking | a custom URL scheme or universal link to return to | `NATIVE_REDIRECT_URLS` includes it |
 
 The browser sheet (`ASWebAuthenticationSession`) keeps cookies for the whole flow, which the provider round trip needs. By default it also shares Safari's cookies; `SystemWebAuthentication(prefersEphemeralSession: true)` starts each flow with an empty jar instead.
@@ -69,6 +74,33 @@ case .signedOut: SignInScreen()
 case .signedIn(let user): Home(user: user)
 }
 for await state in auth.stateUpdates() { … }
+
+// Which methods the server has on (show only these)
+let config = try await auth.fetchConfig()        // config.has(.emailPassword), .magicLink, .apple…
+
+// Email and password
+switch try await auth.signUp(email: email, password: password, name: name) {
+case .verificationEmailSent: showCheckYourEmail()   // also the answer for a taken email
+case .signedIn: break                               // servers that don't require verification
+}
+try await auth.signIn(email: email, password: password)  // throws .emailNotVerified until verified
+try await auth.resendVerificationEmail(to: email)
+try await auth.requestPasswordReset(email: email)
+try await auth.changePassword(current: old, new: new)    // other devices signed out; this one keeps going
+
+// Magic link
+try await auth.sendMagicLink(to: email)
+
+// Email links: magic link signs in, verify verifies, reset gives you the token for a new-password screen
+.onOpenURL { url in Task {
+    switch try await auth.handle(url: url) {
+    case .signedIn?: break                             // auth.state is now .signedIn
+    case .emailVerified?: showSignIn(message: "Email verified")
+    case .resetPassword(let token)?: showResetPassword(token)  // then auth.resetPassword(token:newPassword:)
+    case nil: break                                     // not an auth link
+    }
+} }
+// (universal links: .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { auth.handle(url: $0.webpageURL!) })
 
 // Email code
 try await auth.sendEmailCode(to: email)
@@ -129,10 +161,11 @@ Everything throws `AuthError`. The cases you'll handle:
 | `.canceled` | the person closed a sheet; show nothing |
 | `.network` | can't reach the server; the session is untouched |
 | `.signUpNotAllowed(message:)` | your backend's sign-up gate said no; show its message |
+| `.emailNotVerified` | password sign-in before the email is verified; offer `resendVerificationEmail` |
 | `.reauthenticationRequired` | unlink/delete need a sign-in from the last day; sign in again, then retry |
 | `.sessionExpired` | the session ended; the client is now signed out |
 | `.rateLimited(retryAfter:)` | `429`; `retryAfter` is the server's `Retry-After` in seconds |
-| `.server(status:code:message:)` | anything else, e.g. `INVALID_OTP`, `OTP_EXPIRED`, link errors such as `ACCOUNT_ALREADY_LINKED` |
+| `.server(status:code:message:)` | anything else, e.g. `INVALID_EMAIL_OR_PASSWORD`, `INVALID_PASSWORD`, `INVALID_TOKEN`, `INVALID_OTP`, `ACCOUNT_ALREADY_LINKED` |
 
 ## Use the screens (AuthKitUI)
 
@@ -145,15 +178,16 @@ strings.signUpNotAllowed = "Full Plate is invite-only right now."
 var theme = AuthUITheme()
 theme.accent = .orange
 
-let ui = AuthUIConfiguration(strings: strings, theme: theme, methods: .init(apple: true, emailCode: true, passkey: true))
+let ui = AuthUIConfiguration(strings: strings, theme: theme)   // methods: all allowed; the server decides
 
 AuthSignInView(client: auth, configuration: ui, google: google)   // google optional
+AuthResetPasswordView(client: auth, token: token, configuration: ui) { showSignIn() }
 NavigationStack { AuthAccountView(client: auth, configuration: ui, google: google) }
 ```
 
 For providers without a native SDK, set `methods.redirectProviders` (e.g. `[.init(id: "microsoft", name: "Microsoft")]`) and `methods.redirectURL`; the account screen offers to connect them through the browser. Apple and Google always link natively.
 
-The sign-in screen signs in through `auth`; watch `auth.state` to move on. The account screen lists linked methods and passkeys, offers to connect Apple, Google and a passkey, and has sign out and delete account (with a confirmation). Every string is in `AuthUIStrings`, with neutral English defaults. For a custom layout, use `SignInModel` and `AccountModel` directly.
+The sign-in screen asks the server which methods are on (`fetchConfig`) and shows those the app also allows in `AuthUIMethods` (all by default; set one to `false` to hide it). Email and password comes with sign-up, "forgot password" and "check your email" steps, including resend for an unverified email; magic link and email code have their own steps. The sign-in screen signs in through `auth`; watch `auth.state` to move on. The account screen has "change password" for people with a password, and lists linked methods and passkeys, offers to connect Apple, Google and a passkey, and has sign out and delete account (with a confirmation). Every string is in `AuthUIStrings`, with neutral English defaults. For a custom layout, use `SignInModel` and `AccountModel` directly.
 
 App Store rules to keep in mind: offering Google means also offering Sign in with Apple, and account deletion must be reachable in the app (`AuthAccountView` has it).
 
@@ -164,11 +198,11 @@ swift build -Xswiftc -warnings-as-errors
 swift test                                    # unit tests, URLProtocol-mocked
 swift format lint -r --strict Sources Tests Package.swift
 xcodebuild test -scheme AuthKit-Package -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
-scripts/integration.sh                        # against auth-kit-server:0.1.3 via ../server/compose.yaml
+scripts/integration.sh                        # against auth-kit-server:0.1.4 via ../server/compose.yaml
 scripts/integration.sh simulator              # same, on the simulator
 ```
 
-The integration tests sign in with an email code read from the server's fake-backend, fetch a JWT, check the server version, register and use a passkey through a software authenticator (iOS-style `https://<rpID>` origin), exercise the sign-up gate and deletion, check `Origin`/cookie handling (another host, a cookie-keeping session), and check redirect linking up to the provider (link-intent validation including the code challenge; the link URL holds no credentials and works once; the confirm step refuses a ticket the server didn't issue). The script turns Google on with placeholder client values for that; a real provider round trip needs real keys. They're skipped unless `AUTHKIT_INTEGRATION_URL` and `AUTHKIT_FAKE_BACKEND_URL` are set (see `.env.example`). The stack uses compose project `authkit-ios` on ports 3130/3230/5437.
+The integration tests read emails from the server's fake-backend and cover email and password (sign-up, verify by link, unverified and wrong-password errors, change password ending other sessions, forgot/reset), magic link (sign-in, single use, sign-up gate) and the server config; they also sign in with an email code, fetch a JWT, check the server version, register and use a passkey through a software authenticator (iOS-style `https://<rpID>` origin), exercise the sign-up gate and deletion, check `Origin`/cookie handling (another host, a cookie-keeping session), and check redirect linking up to the provider (link-intent validation including the code challenge; the link URL holds no credentials and works once; the confirm step refuses a ticket the server didn't issue). The script turns Google on with placeholder client values for that; a real provider round trip needs real keys. They're skipped unless `AUTHKIT_INTEGRATION_URL` and `AUTHKIT_FAKE_BACKEND_URL` are set (see `.env.example`). The stack uses compose project `authkit-ios` on ports 3130/3230/5437.
 
 The Keychain test skips in hostless simulator test runs (no Keychain entitlement there); the passkey spike app covers the Keychain on a device.
 

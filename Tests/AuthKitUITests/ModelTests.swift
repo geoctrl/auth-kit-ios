@@ -16,9 +16,9 @@ import Testing
         let model = SignInModel(client: h.client)
 
         model.email = "a@b"
-        #expect(!model.canSendCode)
+        #expect(!model.canSubmitEmail)
         model.email = " a@b.com "
-        #expect(model.canSendCode)
+        #expect(model.canSubmitEmail)
         await model.sendCode()
         #expect(model.step == .enterCode(email: "a@b.com"))
 

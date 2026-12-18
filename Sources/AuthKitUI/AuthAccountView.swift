@@ -6,13 +6,16 @@ import SwiftUI
 public struct AuthAccountView: View {
     @State private var model: AccountModel
     @State private var confirmingDelete = false
+    @State private var currentPassword = ""
+    @State private var newPassword = ""
     private let configuration: AuthUIConfiguration
     private let google: (any SocialIDTokenProvider)?
 
     public init(
         client: AuthClient, configuration: AuthUIConfiguration = .init(), google: (any SocialIDTokenProvider)? = nil
     ) {
-        _model = State(initialValue: AccountModel(client: client, strings: configuration.strings))
+        _model = State(
+            initialValue: AccountModel(client: client, strings: configuration.strings, methods: configuration.methods))
         self.configuration = configuration
         self.google = google
     }
@@ -51,15 +54,33 @@ public struct AuthAccountView: View {
                 }
             }
 
+            if model.hasPassword && model.offers(.emailPassword) {
+                Section(strings.passwordHeader) {
+                    SecureField(strings.currentPasswordPlaceholder, text: $currentPassword)
+                        .passwordField(.password)
+                    SecureField(strings.newPasswordPlaceholder, text: $newPassword)
+                        .passwordField(.newPassword)
+                    Button(strings.changePasswordButton) {
+                        Task {
+                            if await model.changePassword(current: currentPassword, new: newPassword) {
+                                currentPassword = ""
+                                newPassword = ""
+                            }
+                        }
+                    }
+                    .disabled(currentPassword.isEmpty || newPassword.count < 8)
+                }
+            }
+
             Section(strings.connectHeader) {
-                if configuration.methods.apple && !model.isLinked("apple") {
+                if model.offers(.apple) && !model.isLinked("apple") {
                     Button {
                         Task { await model.linkApple() }
                     } label: {
                         Label(strings.connectApple, systemImage: "apple.logo")
                     }
                 }
-                if let google, !model.isLinked(google.providerID) {
+                if let google, model.offers(.google), !model.isLinked(google.providerID) {
                     Button(strings.connectGoogle) { Task { await model.link(with: google) } }
                 }
                 if let redirect = configuration.methods.redirectURL {
@@ -69,7 +90,7 @@ public struct AuthAccountView: View {
                         }
                     }
                 }
-                if configuration.methods.passkey {
+                if model.offers(.passkey) {
                     Button {
                         Task { await model.addPasskey(name: Self.deviceName) }
                     } label: {

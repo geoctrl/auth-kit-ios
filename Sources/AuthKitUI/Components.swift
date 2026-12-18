@@ -34,6 +34,8 @@ struct AuthButtonStyle: ButtonStyle {
     }
 }
 
+enum PasswordContent { case password, newPassword }
+
 struct ErrorText: View {
     var message: String?
     var color: Color = .red
@@ -64,6 +66,21 @@ extension View {
             self.textContentType(.oneTimeCode).keyboardType(.numberPad)
         #else
             self
+        #endif
+    }
+
+    @ViewBuilder func passwordField(_ content: PasswordContent) -> some View {
+        switch content {
+        case .password: self.textContentType(.password)
+        case .newPassword: self.textContentType(.newPassword)
+        }
+    }
+
+    @ViewBuilder func nameField() -> some View {
+        #if os(iOS)
+            self.textContentType(.name).textInputAutocapitalization(.words)
+        #else
+            self.textContentType(.name)
         #endif
     }
 

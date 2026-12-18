@@ -17,6 +17,49 @@ public struct AuthUIStrings: Sendable {
     public var verifyCode = "Sign in"
     public var resendCode = "Send a new code"
     public var useDifferentEmail = "Use a different email"
+    // Email and password
+    public var passwordPlaceholder = "Password"
+    public var newPasswordPlaceholder = "New password"
+    public var confirmPasswordPlaceholder = "Confirm new password"
+    public var currentPasswordPlaceholder = "Current password"
+    public var namePlaceholder = "Name"
+    public var signInWithPassword = "Sign in"
+    public var createAccountLink = "Create an account"
+    public var signUpTitle = "Create an account"
+    public var signUpButton = "Create account"
+    public var haveAccountLink = "I already have an account"
+    public var forgotPasswordLink = "Forgot password?"
+    public var forgotPasswordTitle = "Reset your password"
+    public var forgotPasswordMessage = "We'll email you a link to set a new password."
+    public var sendResetLink = "Email me a reset link"
+    public var passwordRule = "At least 8 characters."
+    public var resendVerification = "Resend verification email"
+    // Magic link
+    public var sendMagicLink = "Email me a sign-in link"
+    // "Check your email" states
+    public var checkEmailTitle = "Check your email"
+    public var verifyEmailSentTo: @Sendable (String) -> String = {
+        "We sent a link to \($0). Open it to verify your email, then sign in."
+    }
+    public var magicLinkSentTo: @Sendable (String) -> String = {
+        "We sent a sign-in link to \($0). Open it on this device."
+    }
+    public var resetLinkSentTo: @Sendable (String) -> String = {
+        "If there's an account for \($0), we sent it a link to reset the password."
+    }
+    public var resendEmail = "Send it again"
+    public var emailResent = "Sent again."
+    public var backToSignIn = "Back to sign in"
+    public var emailVerified = "Your email is verified. You can sign in now."
+    // Reset password screen
+    public var resetPasswordTitle = "Set a new password"
+    public var resetPasswordButton = "Save new password"
+    public var passwordsDontMatch = "The passwords don't match."
+    public var passwordReset = "Your password is changed. Sign in with the new one."
+    // Change password (account)
+    public var passwordHeader = "Password"
+    public var changePasswordButton = "Change password"
+    public var passwordChanged = "Password changed. Other devices are signed out."
     // Account
     public var accountTitle = "Account"
     public var signInMethodsHeader = "Sign-in methods"
@@ -50,6 +93,12 @@ public struct AuthUIStrings: Sendable {
     public var linkExpired = "That took too long. Try connecting again."
     public var linkFailed = "Couldn't connect that account. Try again."
     public var linkAlreadyLinked = "That account is already connected."
+    public var wrongEmailOrPassword = "That email and password don't match."
+    public var wrongCurrentPassword = "Your current password isn't right."
+    public var passwordTooShort = "Use at least 8 characters."
+    public var passwordTooLong = "Use at most 128 characters."
+    public var emailNotVerified = "Verify your email first. Check your inbox for the link."
+    public var emailLinkInvalid = "That link has expired or was already used. Ask for a new one."
     /// Display names for provider ids from `/list-accounts`.
     public var providerNames: [String: String] = [
         "apple": "Apple", "google": "Google", "credential": "Email and password",
@@ -71,12 +120,18 @@ public struct AuthUIStrings: Sendable {
         case .unauthorized, .sessionExpired, .notSignedIn: return sessionExpired
         case .reauthenticationRequired: return reauthenticationRequired
         case .rateLimited: return tooManyAttempts
+        case .emailNotVerified: return emailNotVerified
         case .server(_, let code, _):
             switch code {
             case "INVALID_OTP", "INVALID_CODE": return invalidCode
             case "OTP_EXPIRED": return codeExpired
             case "TOO_MANY_ATTEMPTS", "TOO_MANY_REQUESTS": return tooManyAttempts
             case "INVALID_EMAIL": return invalidEmail
+            case "INVALID_EMAIL_OR_PASSWORD": return wrongEmailOrPassword
+            case "INVALID_PASSWORD": return wrongCurrentPassword
+            case "PASSWORD_TOO_SHORT": return passwordTooShort
+            case "PASSWORD_TOO_LONG": return passwordTooLong
+            case "INVALID_TOKEN", "TOKEN_EXPIRED": return emailLinkInvalid
             case "unable_to_link_account": return linkEmailUnverified
             case "account_already_linked_to_different_user": return linkTakenByAnotherUser
             case "invalid_link_code": return linkExpired
@@ -116,8 +171,11 @@ public struct AuthUIRedirectProvider: Sendable, Hashable, Identifiable {
     }
 }
 
-/// What the screens offer.
+/// What the app lets the screens offer. A method shows only if it's allowed here and the server has it on
+/// (`GET /api/auth-kit/config`); if the config can't be fetched, these alone decide. Google also needs a provider.
 public struct AuthUIMethods: Sendable {
+    public var emailPassword = true
+    public var magicLink = true
     public var apple = true
     public var emailCode = true
     public var passkey = true
@@ -127,14 +185,28 @@ public struct AuthUIMethods: Sendable {
     public var redirectURL: URL?
 
     public init(
-        apple: Bool = true, emailCode: Bool = true, passkey: Bool = true,
-        redirectProviders: [AuthUIRedirectProvider] = [], redirectURL: URL? = nil
+        emailPassword: Bool = true, magicLink: Bool = true, apple: Bool = true, emailCode: Bool = true,
+        passkey: Bool = true, redirectProviders: [AuthUIRedirectProvider] = [], redirectURL: URL? = nil
     ) {
+        self.emailPassword = emailPassword
+        self.magicLink = magicLink
         self.apple = apple
         self.emailCode = emailCode
         self.passkey = passkey
         self.redirectProviders = redirectProviders
         self.redirectURL = redirectURL
+    }
+
+    func allows(_ method: SignInMethod) -> Bool {
+        switch method {
+        case .emailPassword: emailPassword
+        case .magicLink: magicLink
+        case .emailOTP: emailCode
+        case .passkey: passkey
+        case .apple: apple
+        case .google: true
+        default: false
+        }
     }
 }
 
